@@ -1013,6 +1013,19 @@ function dessinerBilan(d){
   const s = d.stock, r = d.recolte, e = d.eau, v = d.ventes, h = d.heures;
   let html = "";
 
+  // --- SYNTHÈSE
+  html += `<div class="bcard"><h3>📊 Synthèse de la saison</h3>
+    <div class="bkpis">
+      <div class="bkpi"><b>${fmtKg(r.recolte)}</b><span>total récolté (brut ou lavé)</span></div>
+      <div class="bkpi"><b>${fmtKg(v.g)}</b><span>total poids vendu</span></div></div>
+    <div class="bkpis">
+      <div class="bkpi"><b>${v.prixMoyen == null ? "–" : nf(v.prixMoyen, 0) + " €/kg"}</b><span>prix moyen de vente</span></div>
+      <div class="bkpi"><b>${nf(v.euros, 0)} €</b><span>prix total (chiffre d'affaires)</span></div></div>
+    <div class="bkpis">
+      <div class="bkpi"><b>${s.perte == null ? "–" : nf(s.perte * 100, 1) + " %"}</b><span>perte moyenne récolté → vendable</span></div>
+      <div class="bkpi"><b>${fmtKg(Math.max(s.stock, 0))}</b><span>reste à vendre (net)</span></div></div>
+    <div class="bsub" style="font-size:12px">Perte calculée seulement sur les dates où le poids net est saisi, par rapport au plus grand du brut ou du lavé de la même date${r.baseComparee ? " (" + fmtKg(r.baseComparee) + " comparés)" : ""}.</div></div>`;
+
   // --- STOCK
   const pctVendu = s.net > 0 ? s.vendu / s.net * 100 : 0;
   html += `<div class="bcard"><h3>📦 Stock de truffes</h3>
@@ -1047,7 +1060,7 @@ function dessinerBilan(d){
   html += `<div class="bcard"><h3>💶 Ventes</h3>
     <div class="bkpis"><div class="bkpi"><b>${nf(v.euros, 0)} €</b><span>chiffre d'affaires</span></div><div class="bkpi"><b>${nf(v.prixMoyen, 0)} €/kg</b><span>prix moyen · ${fmtKg(v.g)} vendus</span></div></div>`;
   v.clients.forEach(c => {
-    html += `<div class="brow"><div class="l"><span>${escapeHtml(c.client)}</span><span>${nf(c.euros)} €</span></div>${barre(c.euros / maxE * 100)}<div class="s">${fmtKg(c.g)} · ${c.ventes} vente${c.ventes > 1 ? "s" : ""}</div></div>`;
+    html += `<div class="brow"><div class="l"><span>${escapeHtml(c.client)}</span><span>${nf(c.euros)} €</span></div>${barre(c.euros / maxE * 100)}<div class="s"><b>${c.g > 0 ? nf(c.euros / (c.g / 1000), 0) + " €/kg" : "–"}</b> · ${fmtKg(c.g)} · ${c.ventes} vente${c.ventes > 1 ? "s" : ""}</div></div>`;
   });
   if(v.qualites.length){
     html += `<div class="s" style="margin-top:6px"><b>Par qualité :</b> ` + v.qualites.map(q => `${escapeHtml(q.label)} ${fmtKg(q.g)}${q.prix ? " à " + nf(q.prix, 0) + " €/kg" : ""}`).join(" · ") + `</div>`;
