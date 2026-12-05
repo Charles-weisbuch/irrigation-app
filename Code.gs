@@ -188,6 +188,7 @@ function doGet(e) {
     dernieresVentes: obtenirDernieresVentes,
     tableauVente: obtenirTableauVente,
     listesVente: obtenirListesVente,
+    grillesPrix: obtenirGrillesPrix,
     urlFichier: function () { return { url: SpreadsheetApp.getActiveSpreadsheet().getUrl() }; }
   };
   if (actionsRecolte[action]) {
@@ -3201,4 +3202,40 @@ function obtenirAnalyse() {
     stock: { net: rec.net, vendu: ven.g, stock: stock, brut: rec.brut, lave: rec.lave, perte: rec.perte, negatif: stock < 0 },
     eau: eau, recolte: rec, ventes: ven, heures: h
   };
+}
+
+
+/* ============================================================
+   💶 GRILLES DE PRIX — onglets « Prix BTC » (particuliers, TTC) et « Prix BTB » (pros, HT)
+   Mis à jour chaque semaine depuis le tableur de pilotage des prix.
+   Disposition : ligne 1 = titre, ligne 2 = info de mise à jour, ligne 4 = en-têtes,
+   lignes 5 et suivantes = Qualité | Poids (g) | prix…
+   ============================================================ */
+function lireGrillePrix(ss, nom) {
+  var sh = ss.getSheetByName(nom);
+  if (!sh) return null;
+  var last = sh.getLastRow(), lastCol = sh.getLastColumn();
+  if (last < 4 || lastCol < 2) return null;
+  var vals = sh.getRange(1, 1, last, lastCol).getValues();
+  var entetes = vals[3].map(function (v) { return String(v); }).filter(function (v) { return v !== ""; });
+  var lignes = [];
+  var qualite = "";
+  for (var r = 4; r < vals.length; r++) {
+    var row = vals[r];
+    if (row[0] !== "" && row[0] != null) qualite = String(row[0]);
+    var poids = Number(row[1]);
+    if (!poids) continue;
+    var prix = [];
+    for (var c = 2; c < entetes.length; c++) {
+      var n = Number(row[c]);
+      prix.push(row[c] === "" || isNaN(n) ? null : Math.round(n * 100) / 100);
+    }
+    lignes.push({ qualite: qualite, poids: poids, prix: prix });
+  }
+  return { titre: String(vals[0][0] || nom), info: String(vals[1][0] || ""), entetes: entetes, lignes: lignes };
+}
+
+function obtenirGrillesPrix() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return { ok: true, btc: lireGrillePrix(ss, "Prix BTC"), btb: lireGrillePrix(ss, "Prix BTB") };
 }

@@ -270,6 +270,18 @@
     font-size: 12px;
   }
 
+
+  /* ---------- Grilles de prix ---------- */
+  .prix-info{ font-size: 11.5px; color: var(--ink-soft); margin: 0 0 10px 2px; line-height: 1.4; }
+  .prix-qualite{ font-family: Georgia, "Times New Roman", serif; font-size: 14px; font-weight: 700; color: #6B4423; margin: 16px 0 6px 2px; }
+  .prix-table{ width: 100%; border-collapse: collapse; background: var(--card); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); font-size: 13.5px; }
+  .prix-table th{ background: #6B4423; color: #fff; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 7px 6px; text-align: right; }
+  .prix-table th:first-child, .prix-table td:first-child{ text-align: left; padding-left: 10px; }
+  .prix-table td{ padding: 8px 6px; text-align: right; border-top: 1px solid #EFE9DD; font-variant-numeric: tabular-nums; }
+  .prix-table td.fort{ font-weight: 700; color: #6B4423; }
+  .prix-table tr:nth-child(even) td{ background: #FBF8F2; }
+  .prix-maj{ font-size: 11px; color: var(--ink-soft); text-align: center; margin-top: 14px; }
+
   /* ---------- Écran d'accueil : pôles Irrigation / Heures ---------- */
   .pole-title{
     display:flex;
@@ -865,6 +877,13 @@ function truffeIcon(){
   </svg>`;
 }
 
+function tagIcon(){
+  return `<svg class="pole-icon-svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M3 12.2V4.5A1.5 1.5 0 0 1 4.5 3h7.7a1.5 1.5 0 0 1 1.06.44l7.3 7.3a1.5 1.5 0 0 1 0 2.12l-7.7 7.7a1.5 1.5 0 0 1-2.12 0l-7.3-7.3A1.5 1.5 0 0 1 3 12.2z" fill="#6B4423"/>
+    <circle cx="7.6" cy="7.6" r="1.6" fill="#F5F1E8"/>
+  </svg>`;
+}
+
 function renderChoice(){
   currentTab = null;
   currentLigne = null;
@@ -875,6 +894,13 @@ function renderChoice(){
       <span style="display:flex;gap:6px;"><button class="sheet-btn" id="openBilan" type="button">📈 Bilan</button><button class="sheet-btn" id="openCorriger" type="button">✏️ Corriger</button><button class="sheet-btn" id="openSheet" type="button" aria-label="Fichier Google">📄</button></span>
     </header>
     <main class="home">
+      <section class="pole" style="--rows:1">
+        <p class="pole-title">${tagIcon()}<span>Prix</span></p>
+        <div class="pole-row r2">
+          <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Particuliers TTC</span></button>
+          <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Pros HT</span></button>
+        </div>
+      </section>
       <section class="pole" style="--rows:1">
         <p class="pole-title">${dropIcon()}<span>Irrigation</span></p>
         <div class="pole-row r3">
@@ -911,6 +937,8 @@ function renderChoice(){
       </section>
     </main>
   `;
+  document.getElementById("choicePrixBTC").addEventListener("click", () => renderPrix("btc"));
+  document.getElementById("choicePrixBTB").addEventListener("click", () => renderPrix("btb"));
   document.getElementById("choiceArrosage").addEventListener("click", renderSelect);
   document.getElementById("choicePluie").addEventListener("click", renderPluieForm);
   document.getElementById("choiceConsultation").addEventListener("click", renderConsultation);
@@ -2679,6 +2707,80 @@ async function renderConsultationVente(){
     </table>
     <p class="type-aide" style="margin-top:8px;">${t.rows.length} date${t.rows.length > 1 ? "s" : ""} de vente · totaux et moyennes de toutes les colonnes du Sheet.</p>
   `;
+}
+
+/* ============================================================
+   💶 GRILLES DE PRIX — lues en direct dans les onglets « Prix BTC » / « Prix BTB » du Sheet
+   ============================================================ */
+let grillesPrixCache = null;
+try{ grillesPrixCache = JSON.parse(localStorage.getItem("grillesPrix") || "null"); }catch(e){}
+
+function prixFmt(n){ return n == null ? "–" : Number(n).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €"; }
+function prixFmtKg(n){ return n == null ? "–" : Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 0 }) + " €"; }
+function poidsFmt(g){ return g >= 1000 ? (g / 1000).toLocaleString("fr-FR") + " kg" : g + " g"; }
+
+function renderPrix(type){
+  currentTab = null; currentLigne = null; stopCarte();
+  app.innerHTML = `
+    <header class="compact"><div class="back-row"><button class="back-btn" id="backBtn">‹</button></div><h1>Grilles de prix</h1></header>
+    <main class="compact">
+      <div class="type-seg" id="prixSeg">
+        <button type="button" data-t="btc" class="${type === "btc" ? "on" : ""}">Particuliers · TTC</button>
+        <button type="button" data-t="btb" class="${type === "btb" ? "on" : ""}">Pros · HT</button>
+      </div>
+      <div id="prixBody" style="margin-top:12px;"><p class="loading-msg">Chargement…</p></div>
+    </main>`;
+  document.getElementById("backBtn").addEventListener("click", renderChoice);
+  document.querySelectorAll("#prixSeg button").forEach(b => b.addEventListener("click", () => {
+    type = b.dataset.t;
+    document.querySelectorAll("#prixSeg button").forEach(x => x.classList.toggle("on", x === b));
+    dessinerPrix(type, grillesPrixCache, !grillesPrixCache);
+  }));
+  // Affiche tout de suite la dernière grille connue, puis la recharge en direct depuis le Sheet.
+  if(grillesPrixCache) dessinerPrix(type, grillesPrixCache, true);
+  fetchJSONP("grillesPrix").then(d => {
+    if(!d || (!d.btc && !d.btb)) throw new Error("vide");
+    grillesPrixCache = d; d.lu = Date.now();
+    try{ localStorage.setItem("grillesPrix", JSON.stringify(d)); }catch(e){}
+    if(document.getElementById("prixBody")) dessinerPrix(type, d, false);
+  }).catch(() => {
+    const body = document.getElementById("prixBody");
+    if(!body) return;
+    if(grillesPrixCache) dessinerPrix(type, grillesPrixCache, false, true);
+    else body.innerHTML = `<p class="error-msg">✗ Impossible de charger les grilles. Vérifie ta connexion et réessaie.</p>`;
+  });
+}
+
+function dessinerPrix(type, d, enCours, horsLigne){
+  const body = document.getElementById("prixBody");
+  if(!body) return;
+  const g = d && d[type];
+  if(!g || !g.lignes || !g.lignes.length){
+    body.innerHTML = enCours ? `<p class="loading-msg">Chargement…</p>` : `<p class="loading-msg">Aucune grille trouvée (onglet « ${type === "btc" ? "Prix BTC" : "Prix BTB"} » du Sheet).</p>`;
+    return;
+  }
+  // Colonnes affichées : particuliers = prix TTC du lot, €/kg TTC, prix HT ; pros = prix HT du lot, €/kg HT, TTC facture.
+  const cols = type === "btc"
+    ? [{ i: 0, t: "Prix TTC", f: prixFmt, fort: true }, { i: 1, t: "€/kg TTC", f: prixFmtKg }, { i: 2, t: "Prix HT", f: prixFmt }]
+    : [{ i: 0, t: "Prix HT", f: prixFmt, fort: true }, { i: 1, t: "€/kg HT", f: prixFmtKg }, { i: 2, t: "TTC facture", f: prixFmt }];
+  const groupes = [];
+  g.lignes.forEach(l => {
+    let grp = groupes.find(x => x.q === l.qualite);
+    if(!grp){ grp = { q: l.qualite, lignes: [] }; groupes.push(grp); }
+    grp.lignes.push(l);
+  });
+  const tables = groupes.map(grp => `
+    <p class="prix-qualite">${escapeHtml(grp.q)}</p>
+    <table class="prix-table">
+      <thead><tr><th>Lot</th>${cols.map(c => `<th>${c.t}</th>`).join("")}</tr></thead>
+      <tbody>${grp.lignes.map(l => `<tr><td>${poidsFmt(l.poids)}</td>${cols.map(c => `<td class="${c.fort ? "fort" : ""}">${c.f(l.prix[c.i])}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>`).join("");
+  const lu = d.lu ? new Date(d.lu).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  body.innerHTML = `
+    ${g.info ? `<p class="prix-info">${escapeHtml(g.info)}</p>` : ""}
+    ${type === "btc" ? `<p class="prix-info">Prix annoncés TTC (TVA 5,5 % comprise).</p>` : `<p class="prix-info">Prix HT, TVA 5,5 % en sus sur la facture.</p>`}
+    ${tables}
+    <p class="prix-maj">${horsLigne ? "Hors ligne · dernière grille chargée" : enCours ? "Mise à jour en cours…" : "Lu en direct dans le Sheet"}${lu ? " · " + lu : ""}</p>`;
 }
 
 /* ---------- Carte des récoltes : points en direct (IGN : photos aériennes + cadastre) ---------- */
