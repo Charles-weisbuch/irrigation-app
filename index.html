@@ -347,6 +347,14 @@
   main.home{ display:flex; flex-direction:column; gap:8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)) 14px; min-height: 0; }
   main.home .pole{ display:flex; flex-direction:column; gap:5px; flex: var(--rows) 0 auto; }
   main.home .pole-title{ margin: 0; font-size: 12px; }
+  /* Consultations : petits boutons dans le bandeau de chaque pôle, les grandes tuiles restent pour la saisie. */
+  .pole-actions{ margin-left: auto; display: flex; gap: 6px; }
+  .pole-chip{
+    background: var(--card); border: 1px solid #E1DACB; border-radius: 999px; padding: 4px 10px;
+    font-family: inherit; font-size: 11.5px; font-weight: 700; letter-spacing: 0; text-transform: none;
+    color: var(--green-deep); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow);
+  }
+  .pole-chip:active{ transform: scale(0.96); }
   .pole-row{ display:grid; gap:8px; flex:1; grid-auto-rows: minmax(46px, 1fr); }
   .pole-row.r3{ grid-template-columns: repeat(3, 1fr); }
   .pole-row.r2{ grid-template-columns: repeat(2, 1fr); }
@@ -900,45 +908,39 @@ function renderChoice(){
     </header>
     <main class="home">
       <section class="pole" style="--rows:1">
-        <p class="pole-title">${tagIcon()}<span>Prix</span></p>
-        <div class="pole-row" style="grid-template-columns: 1fr 1fr 0.62fr;">
+        <p class="pole-title">${tagIcon()}<span>Prix</span><span class="pole-actions"><button class="pole-chip" id="choicePrixPDB" type="button">Pourdebon</button></span></p>
+        <div class="pole-row r2">
           <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Particuliers</span></button>
           <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Pros</span></button>
-          <button class="tile alt" id="choicePrixPDB" style="opacity:.75;box-shadow:none;border:1px dashed #D6CCB8;"><span class="name">Pourdebon</span></button>
         </div>
       </section>
       <section class="pole" style="--rows:1">
-        <p class="pole-title">${dropIcon()}<span>Irrigation</span></p>
-        <div class="pole-row r3">
+        <p class="pole-title">${dropIcon()}<span>Irrigation</span><span class="pole-actions"><button class="pole-chip" id="choiceConsultation" type="button">📊 Consulter</button></span></p>
+        <div class="pole-row r2">
           <button class="tile" id="choiceArrosage"><span class="mark"></span><span class="name">Arrosage</span></button>
           <button class="tile" id="choicePluie"><span class="mark" style="background:#B5540A;"></span><span class="name">Pluie</span></button>
-          <button class="tile alt" id="choiceConsultation"><span>📊</span><span class="name">Consulter</span></button>
         </div>
       </section>
 
       <section class="pole" style="--rows:1">
-        <p class="pole-title">${clockIcon()}<span>Heures</span></p>
-        <div class="pole-row r2">
+        <p class="pole-title">${clockIcon()}<span>Heures</span><span class="pole-actions"><button class="pole-chip" id="choiceConsultationHeures" type="button">⏱️ Consulter</button></span></p>
+        <div class="pole-row" style="grid-template-columns: 1fr;">
           <button class="tile" id="choiceHeures"><span class="mark" style="background:#3E7C8C;"></span><span class="name">Saisie heures</span></button>
-          <button class="tile alt" id="choiceConsultationHeures"><span>⏱️</span><span class="name">Consulter</span></button>
         </div>
       </section>
 
-      <section class="pole" style="--rows:2">
-        <p class="pole-title">${truffeIcon()}<span>Récolte</span></p>
+      <section class="pole" style="--rows:1">
+        <p class="pole-title">${truffeIcon()}<span>Récolte</span><span class="pole-actions"><button class="pole-chip" id="choiceCarte" type="button">🗺️ Carte</button><button class="pole-chip" id="choiceConsultationPoids" type="button">⚖️ Consulter</button></span></p>
         <div class="pole-row r2">
           <button class="tile" id="choiceRecolte"><span class="mark" style="background:#6B4423;"></span><span class="name">Pointage</span></button>
           <button class="tile" id="choicePoids"><span class="mark" style="background:#6B4423;"></span><span class="name">Poids</span></button>
-          <button class="tile alt" id="choiceCarte"><span>🗺️</span><span class="name">Carte</span></button>
-          <button class="tile alt" id="choiceConsultationPoids"><span>⚖️</span><span class="name">Consulter poids</span></button>
         </div>
       </section>
 
       <section class="pole" style="--rows:1">
-        <p class="pole-title">${euroIcon()}<span>Vente</span></p>
-        <div class="pole-row r2">
+        <p class="pole-title">${euroIcon()}<span>Vente</span><span class="pole-actions"><button class="pole-chip" id="choiceConsultationVente" type="button">💶 Consulter</button></span></p>
+        <div class="pole-row" style="grid-template-columns: 1fr;">
           <button class="tile" id="choiceVente"><span class="mark" style="background:#980000;"></span><span class="name">Saisie vente</span></button>
-          <button class="tile alt" id="choiceConsultationVente"><span>💶</span><span class="name">Consulter</span></button>
         </div>
       </section>
     </main>
