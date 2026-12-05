@@ -278,7 +278,11 @@
   .prix-table th{ background: #6B4423; color: #fff; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 7px 6px; text-align: right; }
   .prix-table th:first-child, .prix-table td:first-child{ text-align: left; padding-left: 10px; }
   .prix-table td{ padding: 8px 6px; text-align: right; border-top: 1px solid #EFE9DD; font-variant-numeric: tabular-nums; }
-  .prix-table td.fort{ font-weight: 700; color: #6B4423; }
+  .prix-table td.fort{ font-weight: 700; color: #6B4423; font-size: 14.5px; }
+  .prix-table td.petit{ font-size: 11.5px; color: #8A7B68; }
+  .prix-table th.petit{ font-size: 9px; opacity: .85; }
+  .prix-table th, .prix-table td{ white-space: nowrap; }
+  .prix-table td{ padding-left: 4px; padding-right: 5px; }
   .prix-table tr:nth-child(even) td{ background: #FBF8F2; }
   .prix-maj{ font-size: 11px; color: var(--ink-soft); text-align: center; margin-top: 14px; }
 
@@ -2759,10 +2763,20 @@ function dessinerPrix(type, d, enCours, horsLigne){
     body.innerHTML = enCours ? `<p class="loading-msg">Chargement…</p>` : `<p class="loading-msg">Aucune grille trouvée (onglet « ${type === "btc" ? "Prix BTC" : "Prix BTB"} » du Sheet).</p>`;
     return;
   }
-  // Colonnes affichées : particuliers = prix TTC du lot, €/kg TTC, prix HT ; pros = prix HT du lot, €/kg HT, TTC facture.
-  const cols = type === "btc"
-    ? [{ i: 0, t: "Prix TTC", f: prixFmt, fort: true }, { i: 1, t: "€/kg TTC", f: prixFmtKg }, { i: 2, t: "Prix HT", f: prixFmt }]
-    : [{ i: 0, t: "Prix HT", f: prixFmt, fort: true }, { i: 1, t: "€/kg HT", f: prixFmtKg }, { i: 2, t: "TTC facture", f: prixFmt }];
+  // Mêmes 4 colonnes pour particuliers et pros : prix du lot TTC et HT (en petit), puis €/kg TTC et HT (en gras).
+  // Particuliers (Prix BTC) : [TTC, TTC/kg, HT, TVA, HT/kg] ; pros (Prix BTB) : [HT, HT/kg, TTC] -> TTC/kg recalculé.
+  const vals = l => {
+    const p = l.prix || [], kg = v => (v == null || !l.poids) ? null : v * 1000 / l.poids;
+    return type === "btc"
+      ? { ttc: p[0], ht: p[2], kgTtc: p[1], kgHt: p[4] != null ? p[4] : kg(p[2]) }
+      : { ttc: p[2], ht: p[0], kgTtc: kg(p[2]), kgHt: p[1] };
+  };
+  const cols = [
+    { k: "ttc", t: "Prix TTC", f: prixFmt, cl: "petit" },
+    { k: "ht", t: "Prix HT", f: prixFmt, cl: "petit" },
+    { k: "kgTtc", t: "€/kg TTC", f: prixFmtKg, cl: "fort" },
+    { k: "kgHt", t: "€/kg HT", f: prixFmtKg, cl: "fort" }
+  ];
   const groupes = [];
   g.lignes.forEach(l => {
     let grp = groupes.find(x => x.q === l.qualite);
@@ -2772,13 +2786,13 @@ function dessinerPrix(type, d, enCours, horsLigne){
   const tables = groupes.map(grp => `
     <p class="prix-qualite">${escapeHtml(grp.q)}</p>
     <table class="prix-table">
-      <thead><tr><th>Lot</th>${cols.map(c => `<th>${c.t}</th>`).join("")}</tr></thead>
-      <tbody>${grp.lignes.map(l => `<tr><td>${poidsFmt(l.poids)}</td>${cols.map(c => `<td class="${c.fort ? "fort" : ""}">${c.f(l.prix[c.i])}</td>`).join("")}</tr>`).join("")}</tbody>
+      <thead><tr><th>Lot</th>${cols.map(c => `<th class="${c.cl}">${c.t}</th>`).join("")}</tr></thead>
+      <tbody>${grp.lignes.map(l => `<tr><td>${poidsFmt(l.poids)}</td>${(v => cols.map(c => `<td class="${c.cl}">${c.f(v[c.k])}</td>`).join(""))(vals(l))}</tr>`).join("")}</tbody>
     </table>`).join("");
   const lu = d.lu ? new Date(d.lu).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   body.innerHTML = `
     ${g.info ? `<p class="prix-info">${escapeHtml(g.info)}</p>` : ""}
-    ${type === "btc" ? `<p class="prix-info">Prix annoncés TTC (TVA 5,5 % comprise).</p>` : `<p class="prix-info">Prix HT, TVA 5,5 % en sus sur la facture.</p>`}
+    ${type === "btc" ? `<p class="prix-info">Prix particuliers. TVA 5,5 %.</p>` : `<p class="prix-info">Prix pros (remise appliquée). TVA 5,5 % en sus sur la facture.</p>`}
     ${tables}
     <p class="prix-maj">${horsLigne ? "Hors ligne · dernière grille chargée" : enCours ? "Mise à jour en cours…" : "Lu en direct dans le Sheet"}${lu ? " · " + lu : ""}</p>`;
 }
