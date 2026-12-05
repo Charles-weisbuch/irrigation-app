@@ -900,9 +900,10 @@ function renderChoice(){
     <main class="home">
       <section class="pole" style="--rows:1">
         <p class="pole-title">${tagIcon()}<span>Prix</span></p>
-        <div class="pole-row r2">
-          <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Particuliers TTC</span></button>
-          <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Pros HT</span></button>
+        <div class="pole-row r3">
+          <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Particuliers</span></button>
+          <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Pros</span></button>
+          <button class="tile" id="choicePrixPDB"><span class="mark" style="background:#C0392B;"></span><span class="name">Pourdebon</span></button>
         </div>
       </section>
       <section class="pole" style="--rows:1">
@@ -943,6 +944,7 @@ function renderChoice(){
   `;
   document.getElementById("choicePrixBTC").addEventListener("click", () => renderPrix("btc"));
   document.getElementById("choicePrixBTB").addEventListener("click", () => renderPrix("btb"));
+  document.getElementById("choicePrixPDB").addEventListener("click", () => renderPrix("pdb"));
   document.getElementById("choiceArrosage").addEventListener("click", renderSelect);
   document.getElementById("choicePluie").addEventListener("click", renderPluieForm);
   document.getElementById("choiceConsultation").addEventListener("click", renderConsultation);
@@ -2728,9 +2730,10 @@ function renderPrix(type){
   app.innerHTML = `
     <header class="compact"><div class="back-row"><button class="back-btn" id="backBtn">‹</button></div><h1>Grilles de prix</h1></header>
     <main class="compact">
-      <div class="type-seg" id="prixSeg">
-        <button type="button" data-t="btc" class="${type === "btc" ? "on" : ""}">Particuliers · TTC</button>
-        <button type="button" data-t="btb" class="${type === "btb" ? "on" : ""}">Pros · HT</button>
+      <div class="type-seg" id="prixSeg" style="grid-template-columns:repeat(3,1fr);">
+        <button type="button" data-t="btc" class="${type === "btc" ? "on" : ""}">Particuliers</button>
+        <button type="button" data-t="btb" class="${type === "btb" ? "on" : ""}">Pros</button>
+        <button type="button" data-t="pdb" class="${type === "pdb" ? "on" : ""}">Pourdebon</button>
       </div>
       <div id="prixBody" style="margin-top:12px;"><p class="loading-msg">Chargement…</p></div>
     </main>`;
@@ -2743,7 +2746,7 @@ function renderPrix(type){
   // Affiche tout de suite la dernière grille connue, puis la recharge en direct depuis le Sheet.
   if(grillesPrixCache) dessinerPrix(type, grillesPrixCache, true);
   fetchJSONP("grillesPrix").then(d => {
-    if(!d || (!d.btc && !d.btb)) throw new Error("vide");
+    if(!d || (!d.btc && !d.btb && !d.pdb)) throw new Error("vide");
     grillesPrixCache = d; d.lu = Date.now();
     try{ localStorage.setItem("grillesPrix", JSON.stringify(d)); }catch(e){}
     if(document.getElementById("prixBody")) dessinerPrix(type, d, false);
@@ -2760,14 +2763,14 @@ function dessinerPrix(type, d, enCours, horsLigne){
   if(!body) return;
   const g = d && d[type];
   if(!g || !g.lignes || !g.lignes.length){
-    body.innerHTML = enCours ? `<p class="loading-msg">Chargement…</p>` : `<p class="loading-msg">Aucune grille trouvée (onglet « ${type === "btc" ? "Prix BTC" : "Prix BTB"} » du Sheet).</p>`;
+    body.innerHTML = enCours ? `<p class="loading-msg">Chargement…</p>` : `<p class="loading-msg">Aucune grille trouvée (onglet « ${({ btc: "Prix BTC", btb: "Prix BTB", pdb: "Prix Pourdebon" })[type]} » du Sheet).</p>`;
     return;
   }
   // Mêmes 4 colonnes pour particuliers et pros : prix du lot TTC et HT (en petit), puis €/kg TTC et HT (en gras).
-  // Particuliers (Prix BTC) : [TTC, TTC/kg, HT, TVA, HT/kg] ; pros (Prix BTB) : [HT, HT/kg, TTC] -> TTC/kg recalculé.
+  // Particuliers (Prix BTC) et Pourdebon : [TTC, TTC/kg, HT, TVA, HT/kg] ; pros (Prix BTB) : [HT, HT/kg, TTC] -> TTC/kg recalculé.
   const vals = l => {
     const p = l.prix || [], kg = v => (v == null || !l.poids) ? null : v * 1000 / l.poids;
-    return type === "btc"
+    return type !== "btb"
       ? { ttc: p[0], ht: p[2], kgTtc: p[1], kgHt: p[4] != null ? p[4] : kg(p[2]) }
       : { ttc: p[2], ht: p[0], kgTtc: kg(p[2]), kgHt: p[1] };
   };
@@ -2792,7 +2795,7 @@ function dessinerPrix(type, d, enCours, horsLigne){
   const lu = d.lu ? new Date(d.lu).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   body.innerHTML = `
     ${g.info ? `<p class="prix-info">${escapeHtml(g.info)}</p>` : ""}
-    ${type === "btc" ? `<p class="prix-info">Prix particuliers. TVA 5,5 %.</p>` : `<p class="prix-info">Prix pros (remise appliquée). TVA 5,5 % en sus sur la facture.</p>`}
+    <p class="prix-info">${({ btc: "Prix particuliers (vente directe). TVA 5,5 %.", btb: "Prix pros (vente directe). TVA 5,5 % en sus sur la facture.", pdb: "Prix affichés sur Pourdebon pour les particuliers (commission comprise). TVA 5,5 %." })[type]}</p>
     ${tables}
     <p class="prix-maj">${horsLigne ? "Hors ligne · dernière grille chargée" : enCours ? "Mise à jour en cours…" : "Lu en direct dans le Sheet"}${lu ? " · " + lu : ""}</p>`;
 }
