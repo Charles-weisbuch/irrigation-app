@@ -3237,5 +3237,5 @@ function lireGrillePrix(ss, nom) {
 
 function obtenirGrillesPrix() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  return { ok: true, btc: lireGrillePrix(ss, "Prix BTC"), btb: lireGrillePrix(ss, "Prix BTB") };
+  return { ok: true, btc: lireGrillePrix(ss, "Prix BTC"), btb: lireGrillePrix(ss, "Prix BTB"), pdb: lireGrillePrix(ss, "Prix Pourdebon") };
 }
