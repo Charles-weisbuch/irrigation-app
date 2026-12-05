@@ -279,6 +279,7 @@
   .prix-table th:first-child, .prix-table td:first-child{ text-align: left; padding-left: 10px; }
   .prix-table td{ padding: 8px 6px; text-align: right; border-top: 1px solid #EFE9DD; font-variant-numeric: tabular-nums; }
   .prix-table td.fort{ font-weight: 700; color: #6B4423; font-size: 14.5px; }
+  .prix-canal{ display:block; margin: 6px 0 0 auto; background:none; border:none; padding: 6px 2px; font-size: 12.5px; font-weight: 600; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
   .prix-table td.petit{ font-size: 11.5px; color: #8A7B68; }
   .prix-table th.petit{ font-size: 9px; opacity: .85; }
   .prix-table th, .prix-table td{ white-space: nowrap; }
@@ -898,13 +899,12 @@ function renderChoice(){
       <span style="display:flex;gap:6px;"><button class="sheet-btn" id="openBilan" type="button">📈 Bilan</button><button class="sheet-btn" id="openCorriger" type="button">✏️ Corriger</button><button class="sheet-btn" id="openSheet" type="button" aria-label="Fichier Google">📄</button></span>
     </header>
     <main class="home">
-      <section class="pole" style="--rows:2">
+      <section class="pole" style="--rows:1">
         <p class="pole-title">${tagIcon()}<span>Prix</span></p>
-        <div class="pole-row r2">
-          <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Directe · particuliers</span></button>
-          <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Directe · pros</span></button>
-          <button class="tile" id="choicePrixPDB"><span class="mark" style="background:#C0392B;"></span><span class="name">Pourdebon · particuliers</span></button>
-          <button class="tile" id="choicePrixPDBB"><span class="mark" style="background:#C0392B;"></span><span class="name">Pourdebon · pros</span></button>
+        <div class="pole-row" style="grid-template-columns: 1fr 1fr 0.62fr;">
+          <button class="tile" id="choicePrixBTC"><span class="mark" style="background:#6B4423;"></span><span class="name">Particuliers</span></button>
+          <button class="tile" id="choicePrixBTB"><span class="mark" style="background:#6B4423;"></span><span class="name">Pros</span></button>
+          <button class="tile alt" id="choicePrixPDB" style="opacity:.75;box-shadow:none;border:1px dashed #D6CCB8;"><span class="name">Pourdebon</span></button>
         </div>
       </section>
       <section class="pole" style="--rows:1">
@@ -946,7 +946,6 @@ function renderChoice(){
   document.getElementById("choicePrixBTC").addEventListener("click", () => renderPrix("btc"));
   document.getElementById("choicePrixBTB").addEventListener("click", () => renderPrix("btb"));
   document.getElementById("choicePrixPDB").addEventListener("click", () => renderPrix("pdb"));
-  document.getElementById("choicePrixPDBB").addEventListener("click", () => renderPrix("pdbb"));
   document.getElementById("choiceArrosage").addEventListener("click", renderSelect);
   document.getElementById("choicePluie").addEventListener("click", renderPluieForm);
   document.getElementById("choiceConsultation").addEventListener("click", renderConsultation);
@@ -2730,17 +2729,14 @@ function poidsFmt(g){ return g >= 1000 ? (g / 1000).toLocaleString("fr-FR") + " 
 function renderPrix(type){
   currentTab = null; currentLigne = null; stopCarte();
   app.innerHTML = `
-    <header class="compact"><div class="back-row"><button class="back-btn" id="backBtn">‹</button></div><h1>Grilles de prix</h1></header>
+    <header class="compact"><div class="back-row"><button class="back-btn" id="backBtn">‹</button></div><h1 id="prixTitre">Prix vente directe</h1></header>
     <main class="compact">
-      <div class="type-seg" id="prixCanal">
-        <button type="button" data-c="direct" class="${type === "btc" || type === "btb" ? "on" : ""}">Vente directe</button>
-        <button type="button" data-c="pdb" class="${type === "pdb" || type === "pdbb" ? "on" : ""}">Pourdebon</button>
-      </div>
-      <div class="type-seg" id="prixClient" style="margin-top:6px;">
+      <div class="type-seg" id="prixClient">
         <button type="button" data-k="part" class="${type === "btc" || type === "pdb" ? "on" : ""}">Particuliers</button>
         <button type="button" data-k="pro" class="${type === "btb" || type === "pdbb" ? "on" : ""}">Pros</button>
       </div>
-      <div id="prixBody" style="margin-top:12px;"><p class="loading-msg">Chargement…</p></div>
+      <button type="button" class="prix-canal" id="prixCanalBtn"></button>
+      <div id="prixBody" style="margin-top:4px;"><p class="loading-msg">Chargement…</p></div>
     </main>`;
   document.getElementById("backBtn").addEventListener("click", renderChoice);
   // Deux systèmes de prix parallèles (vente directe / Pourdebon) × deux clientèles (particuliers / pros).
@@ -2748,11 +2744,17 @@ function renderPrix(type){
   let client = (type === "btb" || type === "pdbb") ? "pro" : "part";
   const choisir = () => {
     type = canal === "direct" ? (client === "part" ? "btc" : "btb") : (client === "part" ? "pdb" : "pdbb");
-    document.querySelectorAll("#prixCanal button").forEach(x => x.classList.toggle("on", x.dataset.c === canal));
+    majCanal();
     document.querySelectorAll("#prixClient button").forEach(x => x.classList.toggle("on", x.dataset.k === client));
     dessinerPrix(type, grillesPrixCache, !grillesPrixCache);
   };
-  document.querySelectorAll("#prixCanal button").forEach(b => b.addEventListener("click", () => { canal = b.dataset.c; choisir(); }));
+  // La vente directe est l'affichage principal ; Pourdebon reste accessible par un lien discret.
+  function majCanal(){
+    document.getElementById("prixTitre").textContent = canal === "direct" ? "Prix vente directe" : "Prix Pourdebon";
+    document.getElementById("prixCanalBtn").textContent = canal === "direct" ? "Voir les prix Pourdebon ›" : "‹ Revenir à la vente directe";
+  }
+  majCanal();
+  document.getElementById("prixCanalBtn").addEventListener("click", () => { canal = canal === "direct" ? "pdb" : "direct"; choisir(); });
   document.querySelectorAll("#prixClient button").forEach(b => b.addEventListener("click", () => { client = b.dataset.k; choisir(); }));
   // Affiche tout de suite la dernière grille connue, puis la recharge en direct depuis le Sheet.
   if(grillesPrixCache) dessinerPrix(type, grillesPrixCache, true);
