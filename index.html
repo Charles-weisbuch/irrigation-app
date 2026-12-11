@@ -1103,6 +1103,7 @@ function dessinerBilan(d){
   html += `<p class="section-title" style="margin:12px 0 2px">Pertes moyennes par étape</p>` +
     ligneEtape("Brut → lavé non trié", r.perteBrutLave, et.brutLave && et.brutLave.n ? `${fmtKg(et.brutLave.brut)} bruts → ${fmtKg(et.brutLave.lave)} lavés · ${et.brutLave.n} pesée${et.brutLave.n > 1 ? "s" : ""} comparée${et.brutLave.n > 1 ? "s" : ""}` : "Pas encore de date avec brut ET lavé saisis") +
     ligneEtape("Lavé non trié → net vendable", r.perteLaveNet, et.laveNet && et.laveNet.n ? `${fmtKg(et.laveNet.lave)} lavés → ${fmtKg(et.laveNet.net)} nets · ${et.laveNet.n} pesée${et.laveNet.n > 1 ? "s" : ""} comparée${et.laveNet.n > 1 ? "s" : ""}` : "Pas encore de date avec lavé ET net saisis") +
+    ligneEtape("Brut → net vendable", r.perteBrutNet, et.brutNet && et.brutNet.n ? `${fmtKg(et.brutNet.brut)} bruts → ${fmtKg(et.brutNet.net)} nets · ${et.brutNet.n} pesée${et.brutNet.n > 1 ? "s" : ""} comparée${et.brutNet.n > 1 ? "s" : ""}` : "Pas encore de date avec brut ET net saisis") +
     `<div class="s" style="font-size:12px;color:var(--ink-soft)">Calculées seulement sur les dates et parcelles où les deux poids sont saisis, pondérées par les poids.</div>`;
   html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Rendement = poids relevé (le plus grand de brut / lavé / net à chaque date) ÷ surface irriguée de la parcelle.</div></div>`;
 
