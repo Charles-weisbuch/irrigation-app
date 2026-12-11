@@ -1098,6 +1098,12 @@ function dessinerBilan(d){
     html += `<div class="brow"><div class="l"><span>${escapeHtml(p.label)}</span><span>${p.kgHa == null ? "–" : nf(p.kgHa, 2) + " kg/ha"}</span></div>${barre((p.kgHa || 0) / maxKg * 100)}
       <div class="s">${fmtKg(p.base)} sur ${nf(p.surface, 2)} ha irrigués · ${p.truffes} truffe${p.truffes > 1 ? "s" : ""} pointée${p.truffes > 1 ? "s" : ""}${p.brumales ? " (" + p.brumales + " Brumale)" : ""}</div></div>`;
   });
+  const et = r.etapes || {};
+  const ligneEtape = (titre, p, det) => `<div class="brow"><div class="l"><span>${titre}</span><span>${p == null ? "–" : nf(p * 100, 1) + " %"}</span></div>${p == null ? "" : barre(Math.max(0, p) * 100, "bad-c")}<div class="s">${det}</div></div>`;
+  html += `<p class="section-title" style="margin:12px 0 2px">Pertes moyennes par étape</p>` +
+    ligneEtape("Brut → lavé non trié", r.perteBrutLave, et.brutLave && et.brutLave.n ? `${fmtKg(et.brutLave.brut)} bruts → ${fmtKg(et.brutLave.lave)} lavés · ${et.brutLave.n} pesée${et.brutLave.n > 1 ? "s" : ""} comparée${et.brutLave.n > 1 ? "s" : ""}` : "Pas encore de date avec brut ET lavé saisis") +
+    ligneEtape("Lavé non trié → net vendable", r.perteLaveNet, et.laveNet && et.laveNet.n ? `${fmtKg(et.laveNet.lave)} lavés → ${fmtKg(et.laveNet.net)} nets · ${et.laveNet.n} pesée${et.laveNet.n > 1 ? "s" : ""} comparée${et.laveNet.n > 1 ? "s" : ""}` : "Pas encore de date avec lavé ET net saisis") +
+    `<div class="s" style="font-size:12px;color:var(--ink-soft)">Calculées seulement sur les dates et parcelles où les deux poids sont saisis, pondérées par les poids.</div>`;
   html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Rendement = poids relevé (le plus grand de brut / lavé / net à chaque date) ÷ surface irriguée de la parcelle.</div></div>`;
 
   // --- VENTES
