@@ -1082,30 +1082,11 @@ function dessinerBilan(d){
       <div class="bkpi"><b>${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))}</b><span>stock à vendre (net)</span></div></div>
     <div class="bsub" style="font-size:12px">Perte calculée seulement sur les dates où le poids net est saisi, par rapport au plus grand du brut ou du lavé de la même date${r.baseComparee ? " (" + fmtKg(r.baseComparee) + " comparés)" : ""}.</div></div>`;
 
-  // --- STOCK
-  const pctVendu = s.net > 0 ? s.vendu / s.net * 100 : 0;
-  html += `<div class="bcard"><h3>📦 Stock de truffes</h3>
-    <div class="bkpis"><div class="bkpi"><b>${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))}</b><span>net vendable en stock</span></div>
-      <div class="bkpi"><b>${fmtKg(r.attente || 0)}</b><span>brut en stock, pas encore préparé (${r.jAttente || 2} derniers jours)</span></div></div>
-    <div class="bsub">Net récolté après lavage et tri <b>${fmtKg(s.net)}</b> · vendu <b>${fmtKg(s.vendu)}</b> (${nf(pctVendu)} %)${s.perte != null ? ` · perte au lavage <b>${nf(s.perte * 100, 1)} %</b>` : ""}</div>
-    ${s.perteG != null ? `<div class="bsub">Les truffes ne se gardent pas : ce qui reste invendu plus de <b>${s.jPerte || 8} j</b> après la récolte est compté en perte (<b>${fmtKg(s.perteG)}</b>). Chaque vente est prélevée sur les lots encore frais (8 j ou moins), les plus anciens d'abord.</div>` : ""}
-    ${s.negatif ? `<div class="bwarn">⚠️ Tu as vendu plus que le poids net saisi : il manque probablement des poids nets dans « Poids ».</div>` : ""}</div>`;
-
-  // --- EAU
-  const lignes = e.lignes.filter(l => l.besoins > 0);
-  html += `<div class="bcard"><h3>💧 Eau — mai à septembre</h3>
-    <div class="bsub">Pluie + arrosage comparés aux besoins de la plante. Dernière pluie : <b>${e.joursDepuisPluie == null ? "–" : e.joursDepuisPluie === 0 ? "aujourd'hui" : "il y a " + e.joursDepuisPluie + " j"}</b> · ${nf(e.pluie30, 1)} mm sur 30 jours</div>`;
-  lignes.slice().sort((a, b) => (a.taux || 0) - (b.taux || 0)).forEach(l => {
-    html += `<div class="brow"><div class="l"><span>${escapeHtml(l.label)}</span><span>${nf((l.taux || 0) * 100)} %</span></div>${barre((l.taux || 0) * 100, clsTaux(l.taux))}
-      <div class="s">${nf(l.cumul)} / ${nf(l.besoins)} mm (pluie ${nf(l.pluie)} + arrosage ${nf(l.arrosage)}) · ${l.dernierArrosage ? "arrosé le " + fmtDateJJMM(l.dernierArrosage).slice(0, 5) : "jamais arrosé"}</div></div>`;
-  });
-  html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Vert ≥ 90 % · orange 70–90 % · rouge < 70 % des besoins. Triées de la plus en manque à la mieux servie.</div></div>`;
-
   // --- RENDEMENT
   const pc = r.parcelles.filter(p => p.base > 0 || p.truffes > 0);
   const maxKg = Math.max.apply(null, pc.map(p => p.kgHa || 0).concat([0.001]));
   html += `<div class="bcard"><h3>🧺 Récolte et rendement</h3>
-    <div class="bkpis"><div class="bkpi"><b>${fmtKg(r.recolte)}</b><span>récolté (poids relevé)</span></div><div class="bkpi"><b>${nf(r.truffes)}</b><span>truffes pointées${r.brumales ? " dont " + r.brumales + " Brumale" : ""}</span></div></div>`;
+    <div class="bkpis" style="grid-template-columns:1fr"><div class="bkpi"><b>${fmtKg(r.recolte)}</b><span>récolté (poids relevé)</span></div></div>`;
   pc.slice().sort((a, b) => (b.kgHa || 0) - (a.kgHa || 0)).forEach(p => {
     html += `<div class="brow"><div class="l"><span>${escapeHtml(p.label)}</span><span>${p.kgHa == null ? "–" : nf(p.kgHa, 2) + " kg/ha"}</span></div>${barre((p.kgHa || 0) / maxKg * 100)}
       <div class="s">${fmtKg(p.base)} sur ${nf(p.surface, 2)} ha irrigués · ${p.truffes} truffe${p.truffes > 1 ? "s" : ""} pointée${p.truffes > 1 ? "s" : ""}${p.brumales ? " (" + p.brumales + " Brumale)" : ""}</div></div>`;
@@ -1143,6 +1124,15 @@ function dessinerBilan(d){
   }
   html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Rendement = poids relevé (le plus grand de brut / lavé / net à chaque date) ÷ surface irriguée de la parcelle.</div></div>`;
 
+  // --- STOCK
+  const pctVendu = s.net > 0 ? s.vendu / s.net * 100 : 0;
+  html += `<div class="bcard"><h3>📦 Stock de truffes</h3>
+    <div class="bkpis"><div class="bkpi"><b>${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))}</b><span>net vendable en stock</span></div>
+      <div class="bkpi"><b>${fmtKg(r.attente || 0)}</b><span>brut en stock, pas encore préparé (${r.jAttente || 2} derniers jours)</span></div></div>
+    <div class="bsub">Net récolté après lavage et tri <b>${fmtKg(s.net)}</b> · vendu <b>${fmtKg(s.vendu)}</b> (${nf(pctVendu)} %)${s.perte != null ? ` · perte au lavage <b>${nf(s.perte * 100, 1)} %</b>` : ""}</div>
+    ${s.perteG != null ? `<div class="bsub">Les truffes ne se gardent pas : ce qui reste invendu plus de <b>${s.jPerte || 8} j</b> après la récolte est compté en perte (<b>${fmtKg(s.perteG)}</b>). Chaque vente est prélevée sur les lots encore frais (8 j ou moins), les plus anciens d'abord.</div>` : ""}
+    ${s.negatif ? `<div class="bwarn">⚠️ Tu as vendu plus que le poids net saisi : il manque probablement des poids nets dans « Poids ».</div>` : ""}</div>`;
+
   // --- VENTES
   const maxE = Math.max.apply(null, v.clients.map(c => c.euros).concat([1]));
   html += `<div class="bcard"><h3>💶 Ventes</h3>
@@ -1160,6 +1150,16 @@ function dessinerBilan(d){
     html += `<div class="brow"><div class="l"><span>${escapeHtml(t.label)}</span><span>${nf(t.total, 1)} h</span></div>${barre(t.total / maxH * 100)}</div>`;
   });
   html += `</div><div class="bupd">Mis à jour le ${escapeHtml(d.maj)} · <a href="#" id="bilanRefresh">Actualiser</a></div>`;
+  // --- EAU
+  const lignes = e.lignes.filter(l => l.besoins > 0);
+  html += `<div class="bcard"><h3>💧 Eau — mai à septembre</h3>
+    <div class="bsub">Pluie + arrosage comparés aux besoins de la plante. Dernière pluie : <b>${e.joursDepuisPluie == null ? "–" : e.joursDepuisPluie === 0 ? "aujourd'hui" : "il y a " + e.joursDepuisPluie + " j"}</b> · ${nf(e.pluie30, 1)} mm sur 30 jours</div>`;
+  lignes.slice().sort((a, b) => (a.taux || 0) - (b.taux || 0)).forEach(l => {
+    html += `<div class="brow"><div class="l"><span>${escapeHtml(l.label)}</span><span>${nf((l.taux || 0) * 100)} %</span></div>${barre((l.taux || 0) * 100, clsTaux(l.taux))}
+      <div class="s">${nf(l.cumul)} / ${nf(l.besoins)} mm (pluie ${nf(l.pluie)} + arrosage ${nf(l.arrosage)}) · ${l.dernierArrosage ? "arrosé le " + fmtDateJJMM(l.dernierArrosage).slice(0, 5) : "jamais arrosé"}</div></div>`;
+  });
+  html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Vert ≥ 90 % · orange 70–90 % · rouge < 70 % des besoins. Triées de la plus en manque à la mieux servie.</div></div>`;
+
   el.innerHTML = html;
   const rf = document.getElementById("bilanRefresh");
   if(rf) rf.addEventListener("click", ev => { ev.preventDefault(); renderBilan(true); });
