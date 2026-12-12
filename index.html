@@ -1080,14 +1080,8 @@ function dessinerBilan(d){
   // --- STOCK
   const pctVendu = s.net > 0 ? s.vendu / s.net * 100 : 0;
   html += `<div class="bcard"><h3>📦 Stock de truffes</h3>
-    <div class="bbig">${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))} <small>de stock à vendre (net)</small></div>
-    ${(() => {
-      const pI = s.net > 0 ? Math.max(0, Math.min((s.frais != null ? s.frais : s.stock) / s.net, 1)) : null, a = Math.PI * (pI || 0);
-      const x = 60 - 50 * Math.cos(a), y = 64 - 50 * Math.sin(a), nx = 60 - 34 * Math.cos(a), ny = 64 - 34 * Math.sin(a);
-      let tk = "";
-      for(let k = 0; k <= 5; k++){ const t = Math.PI * k / 5, c = Math.cos(t), sn = Math.sin(t); tk += `<line x1="${(60 - 41 * c).toFixed(1)}" y1="${(64 - 41 * sn).toFixed(1)}" x2="${(60 - 44.5 * c).toFixed(1)}" y2="${(64 - 44.5 * sn).toFixed(1)}" stroke="#B9B29E" stroke-width="1.5"/>`; }
-      return `<div class="gauges" style="grid-template-columns:minmax(0,210px);justify-content:center"><div class="gauge"><svg viewBox="0 0 120 78" aria-hidden="true"><path d="M10 64 A50 50 0 0 1 110 64" fill="none" stroke="#EAE4D3" stroke-width="9" stroke-linecap="round"/>${pI ? `<path d="M10 64 A50 50 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="#B5540A" stroke-width="9" stroke-linecap="round"/>` : ""}${tk}${pI == null ? "" : `<line x1="60" y1="64" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#1F3D2B" stroke-width="2.5" stroke-linecap="round"/>`}<circle cx="60" cy="64" r="4.5" fill="#1F3D2B"/><text x="10" y="76" font-size="8" text-anchor="middle" fill="#5C6B5D">0</text><text x="110" y="76" font-size="8" text-anchor="middle" fill="#5C6B5D">100 %</text></svg><div class="gv">${pI == null ? "–" : nf(pI * 100, 1) + " %"}</div><div class="gt">Stock</div><div class="gd">${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))} à vendre sur ${fmtKg(s.net)} nets récoltés</div>${r.attente > 0 ? `<div class="gd" style="font-weight:600">${fmtKg(r.attente)} de brut récolté ces ${s.jPerte || 8} derniers jours, pas encore préparé</div>` : ""}</div></div>`;
-    })()}
+    <div class="bkpis"><div class="bkpi"><b>${fmtKg(Math.max(s.frais != null ? s.frais : s.stock, 0))}</b><span>net vendable en stock</span></div>
+      <div class="bkpi"><b>${fmtKg(r.attente || 0)}</b><span>brut en stock, pas encore préparé (${r.jAttente || 2} derniers jours)</span></div></div>
     <div class="bsub">Net récolté après lavage et tri <b>${fmtKg(s.net)}</b> · vendu <b>${fmtKg(s.vendu)}</b> (${nf(pctVendu)} %)${s.perte != null ? ` · perte au lavage <b>${nf(s.perte * 100, 1)} %</b>` : ""}</div>
     ${s.perteG != null ? `<div class="bsub">Les truffes ne se gardent pas : ce qui reste invendu plus de <b>${s.jPerte || 8} j</b> après la récolte est compté en perte (<b>${fmtKg(s.perteG)}</b>). Les ventes sont prélevées sur les lots les plus anciens d'abord.</div>` : ""}
     ${s.negatif ? `<div class="bwarn">⚠️ Tu as vendu plus que le poids net saisi : il manque probablement des poids nets dans « Poids ».</div>` : ""}</div>`;
