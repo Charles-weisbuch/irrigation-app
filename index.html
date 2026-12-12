@@ -1073,7 +1073,7 @@ function dessinerBilan(d){
   html += `<div class="bcard"><h3>📊 Synthèse de la saison</h3>
     <div class="bkpis">
       <div class="bkpi"><b>${fmtKg(r.recolte)}</b><span>total récolté (brut ou lavé)</span></div>
-      <div class="bkpi"><b>${fmtKg(v.g)}</b><span>total poids vendu</span></div></div>
+      <div class="bkpi"><b>${fmtKg(v.g)}</b><span>total poids vendu${r.recolte > 0 ? ` <i style="color:#B5540A;font-style:normal;font-weight:600">· ${nf(v.g / r.recolte * 100, 1)} % du brut récolté</i>` : ""}</span></div></div>
     <div class="bkpis">
       <div class="bkpi"><b>${v.prixMoyen == null ? "–" : nf(v.prixMoyen, 0) + " €/kg HT"}</b><span>prix moyen de vente HT</span></div>
       <div class="bkpi"><b>${nf(v.euros, 0)} €</b><span>prix total HT (chiffre d'affaires)</span></div></div>
