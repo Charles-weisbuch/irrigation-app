@@ -594,6 +594,40 @@
   .heures-compact .field select{ padding: 10px 12px; font-size: 15px; }
   .heures-compact .row-2{ gap: 10px; }
   /* ---------- Commandes ---------- */
+  .cmd-card{ cursor:pointer; }
+  .cmd-note{ font-size:13px; font-weight:600; color:#7A3E00; background:#FFF1D6; border-radius:8px; padding:3px 8px; margin-top:4px; display:inline-block; }
+  .cmd-prepa{ font-size:12px; color:var(--green-mid); font-weight:700; margin-top:3px; }
+  .pp-ligne{ display:grid; grid-template-columns:1fr 72px 92px 34px; gap:6px; margin-bottom:8px; align-items:center; }
+  .pp-ligne select, .pp-ligne input{ padding:10px 8px; font-size:15px; border:1.5px solid #D9D2C0; border-radius:10px; background:#fff; width:100%; box-sizing:border-box; min-width:0; }
+  .pp-ligne input.calc{ background:#FFF1E0; color:#B5540A; font-style:italic; border-color:#E7B98A; }
+  .pp-del{ border:none; background:#F0E6E6; color:var(--danger); border-radius:8px; height:38px; font-size:16px; }
+  .pp-add{ border:1.5px dashed var(--green-mid); background:transparent; color:var(--green-mid); border-radius:10px; padding:10px; width:100%; font-weight:700; font-size:14px; }
+  .pp-tot{ background:var(--card); border-radius:12px; padding:8px 14px; margin-top:12px; box-shadow:0 1px 4px rgba(31,61,43,.10); }
+  .pp-row{ display:flex; justify-content:space-between; padding:4px 0; font-size:14px; }
+  .pp-row small{ font-weight:400; color:var(--ink-soft); }
+  .pp-big{ font-size:17px; border-top:1px solid #E4DCC8; margin-top:4px; padding-top:8px; }
+  .fact-bar{ display:flex; gap:10px; align-items:center; padding:10px 12px; background:var(--green-deep); }
+  .fact-bar .save-btn{ flex:1; }
+  .facture{ background:#fff; color:#111; max-width:760px; margin:0 auto; padding:18px 16px 30px; font-size:13px; line-height:1.45; }
+  .f-head{ display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .f-soc{ font-size:16px; }
+  .f-num{ text-align:right; }
+  .f-client{ margin:16px 0 8px; padding:8px 10px; border:1px solid #bbb; border-radius:6px; }
+  .f-liv{ margin:6px 0 10px; color:#444; }
+  .f-table, .f-tot{ width:100%; border-collapse:collapse; }
+  .f-table th, .f-table td{ border-bottom:1px solid #ccc; padding:6px 4px; text-align:right; }
+  .f-table th:first-child, .f-table td:first-child{ text-align:left; }
+  .f-table th{ background:#f2f2f2; font-size:12px; }
+  .f-table td:not(:first-child){ white-space:nowrap; }
+  .f-tot{ width:auto; margin:14px 0 0 auto; min-width:240px; }
+  .f-tot td{ padding:3px 6px; text-align:right; } .f-tot td:first-child{ text-align:left; }
+  .f-ttc td{ font-weight:800; font-size:15px; border-top:2px solid #111; }
+  .f-mentions{ font-size:11px; color:#444; margin-top:14px; }
+  @media print{
+    .no-print{ display:none !important; }
+    body{ background:#fff !important; }
+    .facture{ padding:0; max-width:none; }
+  }
   .cm-2{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   .heures-compact .field input.calc{ background:#FFF1E0; color:#B5540A; font-style:italic; border-color:#E7B98A; }
   .cmd-card{ background:var(--card); border-radius:14px; padding:10px 8px 10px 12px; margin-bottom:8px; border-left:5px solid #A9CDB0;
@@ -2641,7 +2675,9 @@ function cmdRendreListe(){
         <div class="cmd-top"><span class="cmd-date">${escapeHtml(cmdDateLibelle(it.date))}</span>${quand ? `<span class="cmd-quand">${quand}</span>` : ""}<span class="cmd-pill">${it.type === "Pro" ? "Pro" : "Particulier"}</span></div>
         <div class="cmd-nom">${escapeHtml(it.client)}</div>
         ${ligne.length ? `<div class="cmd-line">${ligne.join(" · ")}</div>` : ""}
+        ${it.note ? `<div class="cmd-note">📝 ${escapeHtml(it.note)}</div>` : ""}
         ${contact.length ? `<div class="cmd-contact">${contact.join("<br>")}</div>` : ""}
+        ${it.prepa ? `<div class="cmd-prepa">✓ Préparée${it.numero ? " · facture " + escapeHtml(it.numero) : ""}</div>` : ""}
         <div class="cmd-meta">${it.origine ? "Reçue de " + escapeHtml(it.origine) : ""}${it.origine && it.saisie ? " · " : ""}${it.saisie ? "saisie le " + escapeHtml(fmtDateJJMM(it.saisie)) : ""}</div>
       </div>
       <label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande honorée"><span>Honorée</span></label>
@@ -2702,6 +2738,7 @@ function renderCommandeSaisie(){
           <div class="field"><label>Prix total <span class="unit" id="cm_prix_unit">(€)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_prix" placeholder="€"></div>
         </div>
         <p class="type-aide" id="cm_calc_aide" style="margin:-4px 0 10px 2px;"></p>
+        <div class="field"><label>Note <span class="unit">(particularités : 2×35 g, sous vide…)</span></label><input type="text" id="cm_note" autocomplete="off" placeholder="ex. 2×35 g"></div>
         <div class="field">
           <label>Date de livraison souhaitée <span class="unit">· obligatoire</span></label>
           <input type="date" id="cm_date">
@@ -2811,6 +2848,10 @@ function renderCommandeSaisie(){
       await cmdHonorer(id, false); cmdRendreListe();
     });
   });
+  $("cmdListe").addEventListener("click", ev => {
+    if(ev.target.closest(".cmd-ok, a, input")) return;
+    const c = ev.target.closest(".cmd-card"); if(c && c.dataset.id) renderCommandePrepa(c.dataset.id);
+  });
   cmdRendreListe();
   cmdLire().then(() => { remplirClients(); cmdRendreListe(); }).catch(() => {
     if($("cmdListe") && !cmdItems.length) $("cmdListe").innerHTML = `<p class="error-msg">✗ Impossible de charger la liste. Vérifie ta connexion.</p>`;
@@ -2833,7 +2874,7 @@ function renderCommandeSaisie(){
     const payload = {
       mode: "commande", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       origine: origine, client: client, type: type, adresse: $("cm_adresse").value.trim(), tel: $("cm_tel").value.trim(), mail: $("cm_mail").value.trim(),
-      qualite: $("cm_qualite").value, qte: qte > 0 ? Math.round(qte) : null, prix: prix > 0 ? Math.round(prix * 100) / 100 : null,
+      qualite: $("cm_qualite").value, note: $("cm_note").value.trim(), qte: qte > 0 ? Math.round(qte) : null, prix: prix > 0 ? Math.round(prix * 100) / 100 : null,
       base: type === "Pro" ? "HT" : "TTC", qteCalc: iq.classList.contains("calc") && qte > 0, prixCalc: ip.classList.contains("calc") && prix > 0, date: date
     };
     saveBtn.disabled = true;
@@ -2851,11 +2892,211 @@ function renderCommandeSaisie(){
     statusEl.className = "status ok";
     if(clientsVente.indexOf(client) === -1 && !clientsVente.some(n => cmdNorm(n) === cmdNorm(client))) clientsVente.push(client);
     remplirClients();
-    ["cm_client", "cm_adresse", "cm_tel", "cm_mail", "cm_date", "cm_origine_autre"].forEach(id => { $(id).value = ""; });
+    ["cm_client", "cm_adresse", "cm_tel", "cm_mail", "cm_date", "cm_origine_autre", "cm_note"].forEach(id => { $(id).value = ""; });
     $("cm_client_aide").textContent = "";
     $("cm_qualite").value = ""; iq.value = ""; ip.value = ""; man.qte = false; man.prix = false; type = ""; majType();
     vibrer([80, 60, 160]);
   });
+}
+
+/* ---------- Commandes : préparation (composition réelle) + facture détaillée ---------- */
+const SCEA_FACT = {
+  nom: "SCEA LES PILLES", adresse: "25 Bd Bellevue Le St Laurent, 05000 Gap",
+  ids: ["SIREN 108 607 896 (RCS Gap)", "SIRET 108 607 896 00017", "TVA intracommunautaire FR21108607896", "Capital 900 €", "NAF 01.13Z"],
+  mail: "commande@les-pilles.fr"
+};
+const r2 = x => Math.round((Number(x) || 0) * 100) / 100;
+
+// Taux de TVA d'une qualité, lu dans la grille de prix (BTC : [TTC, TTC/kg, HT, TVA, …] ; BTB : [HT, HT/kg, TTC]) ; 5,5 % à défaut.
+function cmdTaux(type, qualite){
+  const pts = cmdPoints(type, qualite), p = pts.length ? pts[0].prix : null;
+  let t = null;
+  if(p){
+    if(type === "Pro"){ if(p[2] > 0 && p[0] > 0) t = p[2] / p[0] - 1; }
+    else if(p[2] > 0 && p[0] > 0) t = p[0] / p[2] - 1;
+  }
+  if(t === null || !isFinite(t) || t < 0 || t > 0.3) return 0.055;
+  return Math.round(t * 1000) / 1000;
+}
+// Totaux : particulier = prix saisis TTC ; pro = prix saisis HT.
+function cmdTotaux(type, lignes){
+  const out = []; let ht = 0, tva = 0, ttc = 0;
+  lignes.forEach(l => {
+    const t = l.taux, px = r2(l.prix);
+    let h, v, c;
+    if(type === "Pro"){ h = px; v = r2(h * t); c = r2(h + v); }
+    else { c = px; h = r2(c / (1 + t)); v = r2(c - h); }
+    out.push({ ht: h, tva: v, ttc: c }); ht += h; tva += v; ttc += c;
+  });
+  return { lignes: out, ht: r2(ht), tva: r2(tva), ttc: r2(ttc) };
+}
+
+function renderCommandePrepa(id){
+  stopGps();
+  const it = cmdItems.find(x => x.id === id);
+  if(!it){ renderCommandeSaisie(); return; }
+  const type = it.type === "Pro" ? "Pro" : "Particulier", base = type === "Pro" ? "HT" : "TTC";
+  const qualites = (() => {
+    const g = grillesPrixCache && (grillesPrixCache.btc || grillesPrixCache.btb), n = [];
+    ((g && g.lignes) || []).forEach(l => { if(l.qualite && n.indexOf(l.qualite) === -1) n.push(l.qualite); });
+    return n.length ? n : CMD_QUALITES_DEFAUT;
+  })();
+  let lignes;
+  if(it.prepa && it.prepa.lignes && it.prepa.lignes.length){
+    lignes = it.prepa.lignes.map(l => ({ q: l.q, poids: String(l.poids), prix: String(l.prix), manual: !l.calc }));
+  } else {
+    lignes = [{ q: it.qualite || "", poids: it.qte != null ? String(it.qte) : "", prix: "", manual: false }];
+  }
+  const $ = i => document.getElementById(i);
+  const num = v => parseFloat(String(v).replace(",", "."));
+  app.innerHTML = `
+    <header class="compact">
+      <div class="back-row"><button class="back-btn" id="backBtn">‹</button></div>
+      <p class="eyebrow">Commande</p>
+      <h1>Préparation</h1>
+    </header>
+    <main class="compact">
+      <div class="cmd-card" style="border-left-color:var(--green-mid);margin-bottom:12px;">
+        <div class="cmd-main">
+          <div class="cmd-top"><span class="cmd-date">${escapeHtml(cmdDateLibelle(it.date))}</span><span class="cmd-pill">${type === "Pro" ? "Pro" : "Particulier"}</span></div>
+          <div class="cmd-nom">${escapeHtml(it.client)}</div>
+          <div class="cmd-line">Demandé : ${[it.qualite ? escapeHtml(it.qualite) : "", it.qte != null ? fmtN(it.qte) + " g" : "", it.prix != null ? cmdPrixTexte(it) : ""].filter(Boolean).join(" · ") || "—"}</div>
+          ${it.note ? `<div class="cmd-note">📝 ${escapeHtml(it.note)}</div>` : ""}
+        </div>
+      </div>
+      <p class="section-title">Composition de la commande</p>
+      <p class="type-aide" style="margin:-4px 0 8px 2px;">Une ligne par qualité (ou par conditionnement). Le prix se calcule d'après la grille ${type === "Pro" ? "Prix BTB (HT)" : "Prix BTC (TTC)"} ; <span style="color:#B5540A;font-weight:600;">orange = calculé</span>, tape ta valeur pour la remplacer.</p>
+      <div id="pp_lignes"></div>
+      <button type="button" class="pp-add" id="pp_add">＋ Ajouter une ligne</button>
+      <div class="pp-tot" id="pp_tot"></div>
+      <div class="heures-compact" style="margin-top:14px;">
+        <div class="cm-2">
+          <div class="field"><label>N° de facture</label><input type="text" id="pp_num" placeholder="ex. 2026-014" value="${escapeHtml(it.numero || "")}"></div>
+          <div class="field"><label>Date de la facture</label><input type="date" id="pp_date" value="${escapeHtml((it.prepa && it.prepa.date) || todayISO())}"></div>
+        </div>
+        <div class="field"><label>Remarque sur la facture <span class="unit">(facultatif)</span></label><input type="text" id="pp_notes" value="${escapeHtml((it.prepa && it.prepa.notes) || "")}" placeholder="ex. Paiement par virement"></div>
+        <button type="button" class="save-btn" id="pp_save" style="background:#980000;">Enregistrer la préparation</button>
+        <button type="button" class="save-btn" id="pp_fact" style="background:var(--green-deep);margin-top:8px;">🧾 Voir / imprimer la facture</button>
+        <div class="status" id="pp_status"></div>
+      </div>
+    </main>`;
+  $("backBtn").addEventListener("click", renderCommandeSaisie);
+
+  function prixAuto(l){
+    const pts = l.q ? cmdPoints(type, l.q) : [], p = num(l.poids);
+    return pts.length && p > 0 ? cmdPrixDeQte(pts, p) : null;
+  }
+  function lignesCalc(){
+    return lignes.map(l => {
+      const auto = !l.manual ? prixAuto(l) : null;
+      const prix = l.manual ? num(l.prix) : (auto != null ? auto : 0);
+      return { q: l.q, poids: Math.round(num(l.poids)) || 0, prix: isFinite(prix) ? prix : 0, calc: !l.manual && auto != null, taux: cmdTaux(type, l.q) };
+    });
+  }
+  function totaux(){
+    const lc = lignesCalc(), valides = lc.filter(l => l.poids > 0), t = cmdTotaux(type, valides);
+    const poids = valides.reduce((s, l) => s + l.poids, 0);
+    $("pp_tot").innerHTML = `
+      <div class="pp-row"><span>Poids préparé</span><b>${fmtN(poids)} g${it.qte != null ? ` <small>(demandé : ${fmtN(it.qte)} g)</small>` : ""}</b></div>
+      <div class="pp-row"><span>Total HT</span><b>${fmtEur(t.ht)}</b></div>
+      <div class="pp-row"><span>TVA</span><b>${fmtEur(t.tva)}</b></div>
+      <div class="pp-row pp-big"><span>Total TTC</span><b>${fmtEur(t.ttc)}</b></div>`;
+    return { lc: valides, t: t };
+  }
+  function dessiner(){
+    $("pp_lignes").innerHTML = lignes.map((l, i) => {
+      const auto = !l.manual ? prixAuto(l) : null;
+      return `<div class="pp-ligne" data-i="${i}">
+        <select data-f="q"><option value="">— qualité —</option>${qualites.map(q => `<option value="${escapeHtml(q)}"${q === l.q ? " selected" : ""}>${escapeHtml(q)}</option>`).join("")}</select>
+        <input type="number" inputmode="numeric" min="0" step="1" data-f="poids" placeholder="g" value="${escapeHtml(l.poids)}">
+        <input type="number" inputmode="decimal" min="0" step="0.01" data-f="prix" placeholder="€ ${base}" value="${l.manual ? escapeHtml(l.prix) : (auto != null ? auto.toFixed(2) : "")}" class="${!l.manual && auto != null ? "calc" : ""}">
+        <button type="button" class="pp-del" data-del="${i}" aria-label="Supprimer la ligne">✕</button>
+      </div>`;
+    }).join("");
+    totaux();
+  }
+  dessiner();
+  $("pp_lignes").addEventListener("input", ev => {
+    const row = ev.target.closest(".pp-ligne"); if(!row) return;
+    const l = lignes[+row.dataset.i], f = ev.target.dataset.f;
+    if(f === "q"){ l.q = ev.target.value; }
+    else if(f === "poids"){ l.poids = ev.target.value; }
+    else if(f === "prix"){ l.prix = ev.target.value; l.manual = ev.target.value !== ""; }
+    if(f === "prix"){
+      ev.target.classList.remove("calc");
+      if(!l.manual){ const a = prixAuto(l); if(a != null){ ev.target.value = a.toFixed(2); ev.target.classList.add("calc"); } }
+      totaux();
+    } else {
+      if(!l.manual){ const a = prixAuto(l), p = row.querySelector('[data-f="prix"]'); p.value = a != null ? a.toFixed(2) : ""; p.classList.toggle("calc", a != null); }
+      totaux();
+    }
+  });
+  $("pp_lignes").addEventListener("change", ev => { if(ev.target.dataset.f === "q"){ const row = ev.target.closest(".pp-ligne"); if(row){ lignes[+row.dataset.i].q = ev.target.value; dessiner(); } } });
+  $("pp_lignes").addEventListener("click", ev => {
+    const b = ev.target.closest("[data-del]"); if(!b) return;
+    lignes.splice(+b.dataset.del, 1); if(!lignes.length) lignes.push({ q: "", poids: "", prix: "", manual: false });
+    dessiner();
+  });
+  $("pp_add").addEventListener("click", () => { lignes.push({ q: lignes.length ? lignes[lignes.length - 1].q : "", poids: "", prix: "", manual: false }); dessiner(); const p = document.querySelectorAll('#pp_lignes [data-f="poids"]'); if(p.length) p[p.length - 1].focus(); });
+
+  const st = $("pp_status");
+  async function enregistrer(){
+    const { lc } = totaux();
+    if(!lc.length){ st.textContent = "⚠️ Ajoute au moins une ligne avec un poids."; st.className = "status err"; return null; }
+    const maj = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const payload = { mode: "commandePrepa", id: id, numero: $("pp_num").value.trim(), date: $("pp_date").value, notes: $("pp_notes").value.trim(), base: base, maj: maj,
+      lignes: lc.map(l => ({ q: l.q, poids: l.poids, prix: l.prix, calc: l.calc, taux: l.taux })) };
+    $("pp_save").disabled = true; $("pp_fact").disabled = true;
+    st.textContent = "Enregistrement…"; st.className = "status pending";
+    try{ await cmdPoster(payload); }catch(e){ st.textContent = "✗ Échec de l'envoi — vérifie ta connexion."; st.className = "status err"; $("pp_save").disabled = false; $("pp_fact").disabled = false; return null; }
+    let ok = false;
+    for(let i = 0; i < 5 && !ok; i++){
+      await attendre(i === 0 ? 600 : 900);
+      try{ await cmdLire(); const n = cmdItems.find(x => x.id === id); ok = !!(n && n.prepa && n.prepa.maj === maj); }catch(e){}
+    }
+    $("pp_save").disabled = false; $("pp_fact").disabled = false;
+    if(!ok){ st.textContent = "Envoyée, mais non confirmée par le Sheet — réessaie."; st.className = "status err"; return null; }
+    st.textContent = "✓ Préparation enregistrée"; st.className = "status ok"; vibrer([60]);
+    return cmdItems.find(x => x.id === id);
+  }
+  $("pp_save").addEventListener("click", enregistrer);
+  $("pp_fact").addEventListener("click", async () => { const n = await enregistrer(); if(n) renderFacture(n.id); });
+}
+
+function renderFacture(id){
+  const it = cmdItems.find(x => x.id === id);
+  if(!it || !it.prepa){ renderCommandeSaisie(); return; }
+  const type = it.type === "Pro" ? "Pro" : "Particulier", lg = it.prepa.lignes, t = cmdTotaux(type, lg);
+  const kgHt = (l, c) => l.poids > 0 ? c.ht * 1000 / l.poids : 0;
+  const parTaux = {}; lg.forEach((l, i) => { const k = (l.taux * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }); parTaux[k] = r2((parTaux[k] || 0) + t.lignes[i].tva); });
+  const poids = lg.reduce((s, l) => s + l.poids, 0);
+  app.innerHTML = `
+    <div class="no-print fact-bar">
+      <button class="back-btn" id="fBack">‹</button>
+      <button class="save-btn" id="fPrint" style="background:#980000;margin:0;">🖨️ Imprimer / PDF</button>
+    </div>
+    <div class="facture">
+      <div class="f-head">
+        <div><b class="f-soc">${SCEA_FACT.nom}</b><br>${SCEA_FACT.adresse}<br>${SCEA_FACT.ids.join("<br>")}<br>${SCEA_FACT.mail}</div>
+        <div class="f-num"><b>FACTURE</b><br>${it.numero ? "n° " + escapeHtml(it.numero) : "<i>(n° à saisir)</i>"}<br>Date : ${escapeHtml(fmtDateJJMM(it.prepa.date || todayISO()))}</div>
+      </div>
+      <div class="f-client"><small>Client</small><br><b>${escapeHtml(it.client)}</b>${it.adresse ? "<br>" + escapeHtml(it.adresse) : ""}${it.tel ? "<br>Tél. " + escapeHtml(it.tel) : ""}${it.mail ? "<br>" + escapeHtml(it.mail) : ""}</div>
+      <p class="f-liv">Livraison souhaitée le ${escapeHtml(fmtDateJJMM(it.date))}</p>
+      <table class="f-table">
+        <thead><tr><th>Désignation</th><th>Poids</th><th>PU HT /kg</th><th>TVA</th><th>Total HT</th></tr></thead>
+        <tbody>${lg.map((l, i) => `<tr><td>Truffe noire (Tuber melanosporum) – ${escapeHtml(l.q || "")}</td><td>${fmtN(l.poids)} g</td><td>${fmtEur(kgHt(l, t.lignes[i]))}</td><td>${(l.taux * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %</td><td>${fmtEur(t.lignes[i].ht)}</td></tr>`).join("")}</tbody>
+      </table>
+      <table class="f-tot">
+        <tr><td>Poids total</td><td>${fmtN(poids)} g</td></tr>
+        <tr><td>Total HT</td><td>${fmtEur(t.ht)}</td></tr>
+        ${Object.keys(parTaux).map(k => `<tr><td>TVA ${k} %</td><td>${fmtEur(parTaux[k])}</td></tr>`).join("")}
+        <tr class="f-ttc"><td>Net à payer TTC</td><td>${fmtEur(t.ttc)}</td></tr>
+      </table>
+      ${it.prepa.notes ? `<p class="f-mentions">${escapeHtml(it.prepa.notes)}</p>` : ""}
+      ${type === "Pro" ? `<p class="f-mentions">Escompte pour paiement anticipé : néant. En cas de retard de paiement : pénalités égales à 3 fois le taux d'intérêt légal et indemnité forfaitaire de recouvrement de 40 €.</p>` : ""}
+    </div>`;
+  document.getElementById("fBack").addEventListener("click", () => renderCommandePrepa(id));
+  document.getElementById("fPrint").addEventListener("click", () => { try{ window.print(); }catch(e){} });
 }
 
 function renderVenteSaisie(){
