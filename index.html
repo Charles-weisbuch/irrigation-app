@@ -677,6 +677,10 @@
   }
   .total-list .total-row:last-child{ border-bottom:none; }
   .recent-row{ padding-bottom: 2px !important; border-bottom: none !important; }
+  .est{ color:#B5540A; font-style:italic; }
+  .incoh{ color:#B00020; font-weight:700; }
+  .alerte-poids{ background:#FDE8EA; border:1px solid #E7A1A9; color:#7A1020; border-radius:12px; padding:10px 12px; margin-bottom:14px; font-size:13px; line-height:1.5; }
+  .note-est{ background:#FFF3E3; border:1px solid #F0C48A; color:#7A3E06; border-radius:12px; padding:10px 12px; margin-bottom:14px; font-size:13px; line-height:1.5; }
   .recent-sub{
     padding: 0 14px 10px 14px;
     font-size: 12px;
@@ -2315,19 +2319,34 @@ function fmtPerte(p){ return (p === null || p === undefined || isNaN(p)) ? "—"
 function dateFR(iso){ const p = String(iso).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : iso; }
 
 // Détail d'une ligne (une date) : une ligne de texte par parcelle ayant des poids
+function incoherencesParcelle(v){
+  // uniquement sur les valeurs réelles (les cases estimées sont ignorées)
+  const e = v.est || {};
+  const b = e.brut ? 0 : v.brut, l = e.lave ? 0 : v.lave, n = e.net ? 0 : v.net, m = [];
+  if(b > 0 && l > b) m.push("lavé > brut");
+  if(l > 0 && n > l) m.push("net > lavé");
+  if(b > 0 && n > b && !(l > 0 && n > l)) m.push("net > brut");
+  return m;
+}
+
 function detailPoidsHTML(r, parcelles){
   const lignes = (parcelles || []).filter(p => r.v && r.v[p.key]).map(p => {
-    const v = r.v[p.key], m = [];
-    if(v.brut) m.push("brut " + fmtN(v.brut));
-    if(v.lave) m.push("lavé " + fmtN(v.lave));
-    if(v.net) m.push("net " + fmtN(v.net));
-    return "<b>" + escapeHtml(p.label) + "</b> : " + (m.join(" · ") || "—") + (v.commentaire ? " — <i>" + escapeHtml(v.commentaire) + "</i>" : "");
+    const v = r.v[p.key], m = [], e = v.est || {};
+    [["brut","brut"],["lave","lavé"],["net","net"]].forEach(x => {
+      if(v[x[0]]) m.push(e[x[0]] ? '<span class="est">~' + x[1] + " " + fmtN(v[x[0]]) + "</span>" : x[1] + " " + fmtN(v[x[0]]));
+    });
+    const inc = incoherencesParcelle(v);
+    return "<b>" + escapeHtml(p.label) + "</b> : " + (m.join(" · ") || "—") + (inc.length ? ' <span class="incoh">⚠ ' + inc.join(", ") + "</span>" : "") + (v.commentaire ? " — <i>" + escapeHtml(v.commentaire) + "</i>" : "");
   });
   return lignes.length ? lignes.join("<br>") : "&nbsp;";
 }
 
+function ligneAEstime(r){
+  return !!(r && r.v && Object.keys(r.v).some(k => r.v[k] && r.v[k].est && (r.v[k].est.brut || r.v[k].est.lave || r.v[k].est.net)));
+}
+
 function resumeLignePoids(r){
-  return "brut " + fmtN(r.totalBrut) + " · lavé " + fmtN(r.totalLave) + " · net " + fmtN(r.totalNet) + " g";
+  return (ligneAEstime(r) ? "~ " : "") + "brut " + fmtN(r.totalBrut) + " · lavé " + fmtN(r.totalLave) + " · net " + fmtN(r.totalNet) + " g";
 }
 
 let signaturePeseesConnue = null;
@@ -2526,7 +2545,19 @@ async function renderConsultationPoids(){
     const perte = (x.pLave > 0 && x.pNet > 0) ? 1 - x.pNet / x.pLave : null;
     return `<tr><td>${escapeHtml(p.label)}</td><td>${fmtN(x.brut)}</td><td>${fmtN(x.lave)}</td><td>${fmtN(x.net)}</td><td>${fmtPerte(perte)}</td></tr>`;
   }).join("");
-  body.innerHTML = `
+  const incoh = [];
+  (t.rows || []).forEach(r => (t.parcelles || []).forEach(p => {
+    const v = r.v && r.v[p.key];
+    if(v){ const m = incoherencesParcelle(v); if(m.length) incoh.push("<b>" + escapeHtml(r.date) + "</b> · " + escapeHtml(p.label) + " : " + m.join(", ")); }
+  }));
+  const eg = t.estG || { brut: 0, lave: 0, net: 0 };
+  const nbEst = eg.brut + eg.lave + eg.net;
+  const blocIncoh = incoh.length ? `<div class="alerte-poids"><b>⚠ ${incoh.length} incohérence${incoh.length > 1 ? "s" : ""} à vérifier</b> (valeurs saisies)<br>${incoh.join("<br>")}</div>` : "";
+  const blocEst = `<div class="note-est">${nbEst > 0 ? `<span class="est">~ Valeurs estimées</span> (ratio moyen de la saison, hors Bilan) : brut ${fmtN(eg.brut)} g · lavé ${fmtN(eg.lave)} g · net ${fmtN(eg.net)} g.<br>` : "Aucune valeur estimée pour le moment.<br>"}
+    <button class="btn-sec" id="btnEstimer" style="margin-top:6px;">🧮 Estimer les valeurs manquantes</button>
+    ${nbEst > 0 ? `<button class="btn-sec" id="btnRetirerEst" style="margin-top:6px;">↩ Retirer les estimations</button>` : ""}
+    <div id="estStatus" style="margin-top:6px;"></div></div>`;
+  body.innerHTML = blocIncoh + blocEst + `
     <div class="gros-totaux">
       <div class="gt"><span class="gt-label">Total brut non lavé</span><span class="gt-val">${fmtG(t.totalBrut)}</span></div>
       <div class="gt"><span class="gt-label">Total lavé non trié</span><span class="gt-val">${fmtG(t.totalLave)}</span></div>
@@ -2554,6 +2585,22 @@ async function renderConsultationPoids(){
       `).join("")}
     </div>
   `;
+  async function lancerEst(payload, msg){
+    const st = document.getElementById("estStatus");
+    const b1 = document.getElementById("btnEstimer"), b2 = document.getElementById("btnRetirerEst");
+    [b1, b2].forEach(b => { if(b) b.disabled = true; });
+    st.textContent = msg;
+    try{ await cmdPoster(payload); }catch(e){ st.innerHTML = '<span class="incoh">✗ Échec de l\'envoi — réessaie.</span>'; [b1, b2].forEach(b => { if(b) b.disabled = false; }); return; }
+    await new Promise(r => setTimeout(r, 12000));
+    renderConsultationPoids();
+  }
+  document.getElementById("btnEstimer").addEventListener("click", () => {
+    if(confirm("Écrire dans le Sheet (en orange) une estimation des poids manquants, avec le ratio moyen de la saison ? Les saisies réelles ne sont jamais modifiées et le Bilan ignore les estimations.")) lancerEst({ mode: "estimerPoids" }, "Estimation en cours…");
+  });
+  const br = document.getElementById("btnRetirerEst");
+  if(br) br.addEventListener("click", () => {
+    if(confirm("Effacer toutes les valeurs estimées (cases orange) du Sheet ?")) lancerEst({ mode: "estimerPoids", retirer: true }, "Suppression des estimations…");
+  });
 }
 
 /* ---------- Vente : qualité, prix au kg, poids ---------- */
