@@ -593,6 +593,29 @@
   .heures-compact .field input,
   .heures-compact .field select{ padding: 10px 12px; font-size: 15px; }
   .heures-compact .row-2{ gap: 10px; }
+  /* ---------- Commandes ---------- */
+  .cm-2{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .heures-compact .field input.calc{ background:#FFF1E0; color:#B5540A; font-style:italic; border-color:#E7B98A; }
+  .cmd-card{ background:var(--card); border-radius:14px; padding:10px 8px 10px 12px; margin-bottom:8px; border-left:5px solid #A9CDB0;
+    box-shadow:0 1px 4px rgba(31,61,43,.10); display:flex; gap:8px; align-items:flex-start; transition:opacity .3s; }
+  .cmd-card.today{ border-left-color:#E0A030; }
+  .cmd-card.late{ border-left-color:var(--danger); }
+  .cmd-card.fait{ opacity:.35; }
+  .cmd-main{ flex:1; min-width:0; }
+  .cmd-top{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  .cmd-date{ font-weight:800; color:var(--green-deep); text-transform:capitalize; }
+  .cmd-card.late .cmd-date{ color:var(--danger); }
+  .cmd-quand{ color:var(--ink-soft); font-size:12px; }
+  .cmd-pill{ font-size:11px; font-weight:700; background:#EFE8D6; color:#6B4423; border-radius:999px; padding:1px 8px; }
+  .cmd-nom{ font-weight:700; font-size:16px; margin-top:2px; word-break:break-word; }
+  .cmd-line{ font-size:14px; margin-top:3px; }
+  .cmd-line .calc{ color:#B5540A; font-style:italic; }
+  .cmd-contact, .cmd-meta{ font-size:12px; color:var(--ink-soft); margin-top:3px; word-break:break-word; }
+  .cmd-contact a{ color:var(--water); font-weight:600; text-decoration:none; }
+  .cmd-ok{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--green-mid); cursor:pointer; padding:0 4px; flex-shrink:0; }
+  .cmd-ok input{ width:30px; height:30px; accent-color:var(--green-mid); margin:0; }
+  .cmd-toast{ position:sticky; bottom:12px; background:var(--green-deep); color:#fff; border-radius:12px; padding:10px 14px; align-items:center; justify-content:space-between; gap:10px; font-size:14px; box-shadow:var(--shadow); }
+  .cmd-toast button{ background:transparent; border:1.5px solid #fff; color:#fff; border-radius:8px; padding:5px 12px; font-weight:700; }
   .heures-compact .picker-step-label{ font-size: 11px; margin-bottom: 5px; }
   .heures-compact .picker-grid{ gap: 6px; }
   .heures-compact .picker-btn{ padding: 9px 0; font-size: 15px; }
@@ -950,7 +973,8 @@ function renderChoice(){
 
       <section class="pole" style="--rows:1">
         <p class="pole-title">${euroIcon()}<span>Vente</span><span class="pole-actions"><button class="pole-chip" id="choiceConsultationVente" type="button">💶 Consulter</button></span></p>
-        <div class="pole-row" style="grid-template-columns: 1fr;">
+        <div class="pole-row" style="grid-template-columns: 1fr 1fr;">
+          <button class="tile" id="choiceCommande"><span class="mark" style="background:#980000;"></span><span class="name">Saisie commande</span></button>
           <button class="tile" id="choiceVente"><span class="mark" style="background:#980000;"></span><span class="name">Saisie vente</span></button>
         </div>
       </section>
@@ -968,6 +992,7 @@ function renderChoice(){
   document.getElementById("choicePoids").addEventListener("click", () => renderPoidsSaisie());
   document.getElementById("choiceCarte").addEventListener("click", () => renderCarteRecoltes(renderChoice));
   document.getElementById("choiceConsultationPoids").addEventListener("click", renderConsultationPoids);
+  document.getElementById("choiceCommande").addEventListener("click", renderCommandeSaisie);
   document.getElementById("choiceVente").addEventListener("click", renderVenteSaisie);
   document.getElementById("choiceConsultationVente").addEventListener("click", renderConsultationVente);
   document.getElementById("openSheet").addEventListener("click", ouvrirFichierGoogle);
@@ -2531,6 +2556,306 @@ async function lireVentes(){
   const d = await fetchJSONP("dernieresVentes");
   signatureVentesConnue = d.signature;
   return d;
+}
+
+/* ---------- Commandes : saisie + liste à honorer (triée par date souhaitée) ---------- */
+const CMD_ORIGINES_UI = ["Paul", "René", "Charles", "Site internet", "Autre"];
+const CMD_QUALITES_DEFAUT = ["Extra", "1er choix", "2e choix (beaux morceaux)", "Petits morceaux", "Brisure"];
+let cmdItems = [], cmdContacts = [];
+
+function cmdNorm(t){ return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
+
+// Grille de prix : particuliers = « Prix BTC » (TTC), professionnels = « Prix BTB » (HT) ; 1re colonne de prix = prix du lot.
+function cmdPoints(type, qualite){
+  const g = grillesPrixCache && grillesPrixCache[type === "Pro" ? "btb" : "btc"];
+  if(!g || !g.lignes) return [];
+  return g.lignes.filter(l => l.qualite === qualite && l.poids > 0 && l.prix && l.prix[0] > 0).sort((a, b) => a.poids - b.poids);
+}
+// Prix total pour q grammes : le prix au kg de la grille est interpolé entre deux lots (constant en dessous / au-dessus).
+function cmdPrixDeQte(pts, q){
+  if(!pts.length || !(q > 0)) return null;
+  const kg = pts.map(l => ({ p: l.poids, k: l.prix[0] * 1000 / l.poids }));
+  let k;
+  if(q <= kg[0].p) k = kg[0].k;
+  else if(q >= kg[kg.length - 1].p) k = kg[kg.length - 1].k;
+  else for(let i = 0; i < kg.length - 1; i++){
+    if(q <= kg[i + 1].p){ k = kg[i].k + (q - kg[i].p) / (kg[i + 1].p - kg[i].p) * (kg[i + 1].k - kg[i].k); break; }
+  }
+  return Math.round(q * k / 1000 * 100) / 100;
+}
+// Quantité (g) correspondant à un prix total : on inverse cmdPrixDeQte (prix croissant avec la quantité).
+function cmdQteDePrix(pts, prix){
+  if(!pts.length || !(prix > 0)) return null;
+  let lo = 0.5, hi = 20000;
+  if(cmdPrixDeQte(pts, hi) < prix) return null;
+  for(let i = 0; i < 60; i++){ const mid = (lo + hi) / 2; if(cmdPrixDeQte(pts, mid) < prix) lo = mid; else hi = mid; }
+  return Math.max(1, Math.round((lo + hi) / 2));
+}
+
+function cmdJoursAvant(iso){
+  if(!iso) return null;
+  return Math.round((new Date(iso + "T12:00:00") - new Date(todayISO() + "T12:00:00")) / 86400000);
+}
+function cmdDateLibelle(iso){
+  if(!iso) return "sans date";
+  const d = new Date(iso + "T12:00:00");
+  return d.toLocaleDateString("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit" });
+}
+
+async function cmdLire(){
+  const d = await fetchJSONP("commandes");
+  if(!d || !d.ok) throw new Error((d && d.error) || "réponse vide");
+  cmdItems = d.items || []; cmdContacts = d.contacts || [];
+  return d;
+}
+
+async function cmdPoster(payload){
+  await fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
+}
+
+function cmdPrixTexte(it){
+  if(it.prix == null) return "";
+  return fmtEur(it.prix) + (it.base ? " " + it.base : "");
+}
+
+function cmdRendreListe(){
+  const box = document.getElementById("cmdListe"), nb = document.getElementById("cmdNb");
+  if(!box) return;
+  if(nb) nb.textContent = cmdItems.length ? "(" + cmdItems.length + ")" : "";
+  if(!cmdItems.length){ box.innerHTML = `<p class="loading-msg">Aucune commande à honorer.</p>`; return; }
+  box.innerHTML = cmdItems.map(it => {
+    const j = cmdJoursAvant(it.date);
+    const cls = j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : ""));
+    const quand = j === null ? "" : (j < 0 ? "en retard de " + (-j) + " j" : (j === 0 ? "aujourd'hui" : (j === 1 ? "demain" : "dans " + j + " j")));
+    const ligne = [];
+    if(it.qualite) ligne.push(escapeHtml(it.qualite));
+    if(it.qte != null) ligne.push(`<span class="${it.qteCalc ? "calc" : ""}">${fmtN(it.qte)} g${it.qteCalc ? " (calculé)" : ""}</span>`);
+    if(it.prix != null) ligne.push(`<span class="${it.prixCalc ? "calc" : ""}">${cmdPrixTexte(it)}${it.prixCalc ? " (calculé)" : ""}</span>`);
+    const tel = String(it.tel || "").replace(/[^\d+]/g, "");
+    const contact = [];
+    if(it.tel) contact.push("📞 " + (tel ? `<a href="tel:${tel}">${escapeHtml(it.tel)}</a>` : escapeHtml(it.tel)));
+    if(it.mail) contact.push("✉️ " + (/^[^\s@]+@[^\s@]+$/.test(it.mail) ? `<a href="mailto:${encodeURI(it.mail)}">${escapeHtml(it.mail)}</a>` : escapeHtml(it.mail)));
+    if(it.adresse) contact.push("📍 " + escapeHtml(it.adresse));
+    return `<div class="cmd-card${cls}" data-id="${escapeHtml(it.id)}">
+      <div class="cmd-main">
+        <div class="cmd-top"><span class="cmd-date">${escapeHtml(cmdDateLibelle(it.date))}</span>${quand ? `<span class="cmd-quand">${quand}</span>` : ""}<span class="cmd-pill">${it.type === "Pro" ? "Pro" : "Particulier"}</span></div>
+        <div class="cmd-nom">${escapeHtml(it.client)}</div>
+        ${ligne.length ? `<div class="cmd-line">${ligne.join(" · ")}</div>` : ""}
+        ${contact.length ? `<div class="cmd-contact">${contact.join("<br>")}</div>` : ""}
+        <div class="cmd-meta">${it.origine ? "Reçue de " + escapeHtml(it.origine) : ""}${it.origine && it.saisie ? " · " : ""}${it.saisie ? "saisie le " + escapeHtml(fmtDateJJMM(it.saisie)) : ""}</div>
+      </div>
+      <label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande honorée"><span>Honorée</span></label>
+    </div>`;
+  }).join("");
+}
+
+// Coche / décoche « honorée » : écrit dans le Sheet, puis relit la liste pour confirmer.
+async function cmdHonorer(id, honoree){
+  try{ await cmdPoster({ mode: "commandeHonorer", id: id, honoree: honoree }); }catch(e){ return false; }
+  for(let i = 0; i < 5; i++){
+    await attendre(i === 0 ? 600 : 900);
+    try{ await cmdLire(); if(cmdItems.some(x => x.id === id) !== honoree) return true; }catch(e){ /* nouvelle tentative */ }
+  }
+  return false;
+}
+
+function renderCommandeSaisie(){
+  stopGps();
+  const needsSetup = SCRIPT_URL.indexOf("COLLE_ICI") === 0;
+  let origineMem = "";
+  try{ origineMem = localStorage.getItem("cmdOrigine") || ""; }catch(e){}
+  app.innerHTML = `
+    <header class="compact">
+      <div class="back-row"><button class="back-btn" id="backBtn">‹</button></div>
+      <p class="eyebrow">Vente</p>
+      <h1>Saisie commande</h1>
+    </header>
+    <main class="compact">
+      ${needsSetup ? `<div class="setup-banner">⚠️ L'URL du script Google n'est pas encore configurée.</div>` : ""}
+      <form id="cmdForm" class="heures-compact" autocomplete="off">
+        <div class="field">
+          <label>Origine de la commande</label>
+          <select id="cm_origine">${CMD_ORIGINES_UI.map(o => `<option value="${escapeHtml(o)}"${o === origineMem ? " selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>
+          <input type="text" id="cm_origine_autre" placeholder="Précise l'origine" style="display:none;margin-top:6px;">
+        </div>
+        <div class="field">
+          <label>Nom du client <span class="unit">· obligatoire</span></label>
+          <input type="text" id="cm_client" list="cm_clients" placeholder="Choisis dans la liste ou saisis un nouveau nom" autocapitalize="words">
+          <datalist id="cm_clients"></datalist>
+          <p class="type-aide" id="cm_client_aide"></p>
+        </div>
+        <div class="field">
+          <label>Professionnel ou particulier <span class="unit">· obligatoire</span></label>
+          <div class="type-seg" id="cm_type"><button type="button" data-k="Particulier">Particulier</button><button type="button" data-k="Pro">Professionnel</button></div>
+        </div>
+        <div class="field"><label>Adresse</label><input type="text" id="cm_adresse" autocomplete="off" placeholder="Rue, code postal, ville"></div>
+        <div class="cm-2">
+          <div class="field"><label>Téléphone</label><input type="tel" id="cm_tel" autocomplete="off" placeholder="06 …"></div>
+          <div class="field"><label>Mail</label><input type="email" id="cm_mail" autocomplete="off" placeholder="nom@exemple.fr"></div>
+        </div>
+        <div class="field">
+          <label>Qualité demandée</label>
+          <select id="cm_qualite"></select>
+        </div>
+        <div class="cm-2">
+          <div class="field"><label>Quantité <span class="unit">(g)</span></label><input type="number" inputmode="numeric" step="1" min="0" id="cm_qte" placeholder="g"></div>
+          <div class="field"><label>Prix total <span class="unit" id="cm_prix_unit">(€)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_prix" placeholder="€"></div>
+        </div>
+        <p class="type-aide" id="cm_calc_aide" style="margin:-4px 0 10px 2px;"></p>
+        <div class="field">
+          <label>Date de livraison souhaitée <span class="unit">· obligatoire</span></label>
+          <input type="date" id="cm_date">
+        </div>
+        <button type="submit" class="save-btn" id="cmdSaveBtn" style="background:#980000;">Enregistrer la commande</button>
+        <div class="status" id="cmdStatus"></div>
+      </form>
+      <p class="section-title" style="margin-top:22px;">Commandes à honorer <span class="unit" id="cmdNb"></span></p>
+      <p class="type-aide" style="margin:-4px 0 8px 2px;">Classées par date souhaitée. Coche « Honorée » : la commande quitte la liste (elle reste dans l'onglet « Commandes » du Sheet).</p>
+      <div id="cmdListe"><p class="loading-msg">Chargement…</p></div>
+      <div id="cmdToast" class="cmd-toast" style="display:none;"></div>
+    </main>`;
+  document.getElementById("backBtn").addEventListener("click", renderChoice);
+  const $ = id => document.getElementById(id);
+  const num = id => parseFloat(String($(id).value).replace(",", "."));
+  const statusEl = $("cmdStatus"), saveBtn = $("cmdSaveBtn");
+  const iq = $("cm_qte"), ip = $("cm_prix");
+  let type = "";
+  const man = { qte: false, prix: false };   // champ saisi à la main (sinon : vide ou calculé d'après la grille)
+
+  // --- clients : liste des ventes (+ clients déjà commandés)
+  function remplirClients(){
+    const noms = [], vus = {};
+    clientsVente.concat(cmdContacts.map(c => c.client)).forEach(n => { const k = cmdNorm(n); if(n && !vus[k]){ vus[k] = 1; noms.push(n); } });
+    $("cm_clients").innerHTML = noms.map(n => `<option value="${escapeHtml(n)}"></option>`).join("");
+  }
+  remplirClients();
+  fetchJSONP("listesVente").then(d => { if(d && d.clients && d.clients.length){ clientsVente = d.clients; remplirClients(); } }).catch(() => {});
+
+  // --- qualités (noms de la grille de prix)
+  function remplirQualites(){
+    const g = grillesPrixCache && (grillesPrixCache.btc || grillesPrixCache.btb);
+    const noms = [];
+    ((g && g.lignes) || []).forEach(l => { if(l.qualite && noms.indexOf(l.qualite) === -1) noms.push(l.qualite); });
+    const liste = noms.length ? noms : CMD_QUALITES_DEFAUT, sel = $("cm_qualite"), val = sel.value;
+    sel.innerHTML = `<option value="">— non précisée —</option>` + liste.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+    sel.value = liste.indexOf(val) !== -1 ? val : "";
+  }
+  remplirQualites();
+  fetchJSONP("grillesPrix").then(d => {
+    if(!d || (!d.btc && !d.btb)) return;
+    grillesPrixCache = d; d.lu = Date.now();
+    try{ localStorage.setItem("grillesPrix", JSON.stringify(d)); }catch(e){}
+    if($("cm_qualite")){ remplirQualites(); recalc(); }
+  }).catch(() => {});
+
+  // --- calcul de la partie manquante (quantité ↔ prix) ; champ calculé = orange, remplaçable en tapant dedans
+  function recalc(){
+    const q = $("cm_qualite").value, pts = (type && q) ? cmdPoints(type, q) : [];
+    [[iq, "qte"], [ip, "prix"]].forEach(a => { if(!man[a[1]]){ a[0].value = ""; } a[0].classList.remove("calc"); });
+    let calcule = false;
+    if(pts.length){
+      if(man.qte && !man.prix){ const p = cmdPrixDeQte(pts, num("cm_qte")); if(p != null){ ip.value = p.toFixed(2); ip.classList.add("calc"); calcule = true; } }
+      else if(man.prix && !man.qte){ const g = cmdQteDePrix(pts, num("cm_prix")); if(g != null){ iq.value = String(g); iq.classList.add("calc"); calcule = true; } }
+    }
+    const aide = $("cm_calc_aide");
+    if(calcule) aide.innerHTML = `<span style="color:#B5540A;font-weight:600;">Valeur en orange = calculée</span> d'après la grille ${type === "Pro" ? "Prix BTB (HT)" : "Prix BTC (TTC)"}. Tape ta propre valeur pour la remplacer.`;
+    else if(man.qte !== man.prix && !pts.length) aide.textContent = "Choisis la qualité et professionnel / particulier : l'autre champ (quantité ou prix) se calcule alors tout seul d'après la grille.";
+    else if(man.qte && man.prix) aide.textContent = "Quantité et prix saisis à la main : rien n'est recalculé.";
+    else aide.textContent = "Quantité ou prix : l'un des deux suffit, l'autre se calcule d'après la grille.";
+  }
+  function majType(){
+    document.querySelectorAll("#cm_type button").forEach(b => b.classList.toggle("on", b.dataset.k === type));
+    $("cm_prix_unit").textContent = type === "Pro" ? "(€ HT)" : (type === "Particulier" ? "(€ TTC)" : "(€)");
+    recalc();
+  }
+  document.querySelectorAll("#cm_type button").forEach(b => b.addEventListener("click", () => { type = b.dataset.k; majType(); }));
+  iq.addEventListener("input", () => { man.qte = iq.value !== ""; recalc(); });
+  ip.addEventListener("input", () => { man.prix = ip.value !== ""; recalc(); });
+  $("cm_qualite").addEventListener("change", recalc);
+  majType();
+
+  // --- origine « Autre »
+  $("cm_origine").addEventListener("change", () => { const a = $("cm_origine").value === "Autre"; $("cm_origine_autre").style.display = a ? "block" : "none"; if(a) $("cm_origine_autre").focus(); });
+  $("cm_origine").dispatchEvent(new Event("change"));
+
+  // --- client connu : on reprend ses dernières coordonnées (sans écraser ce qui est déjà saisi)
+  $("cm_client").addEventListener("change", () => {
+    const k = cmdNorm($("cm_client").value), c = cmdContacts.find(x => cmdNorm(x.client) === k);
+    const aide = $("cm_client_aide");
+    if(!c){ aide.textContent = ""; return; }
+    let repris = false;
+    if(!type && (c.type === "Pro" || c.type === "Particulier")){ type = c.type; majType(); repris = true; }
+    [["cm_adresse", c.adresse], ["cm_tel", c.tel], ["cm_mail", c.mail]].forEach(a => { if(a[1] && !$(a[0]).value){ $(a[0]).value = a[1]; repris = true; } });
+    aide.textContent = repris ? "Coordonnées reprises de sa dernière commande." : "";
+  });
+
+  // --- liste
+  function afficherToast(html, cb){
+    const t = $("cmdToast"); if(!t) return;
+    t.innerHTML = html; t.style.display = "flex";
+    clearTimeout(afficherToast.h); afficherToast.h = setTimeout(() => { t.style.display = "none"; }, 9000);
+    const b = t.querySelector("button"); if(b && cb) b.onclick = cb;
+  }
+  $("cmdListe").addEventListener("change", async ev => {
+    const cb = ev.target.closest("input[type=checkbox][data-id]");
+    if(!cb) return;
+    const id = cb.dataset.id, it = cmdItems.find(x => x.id === id);
+    cb.disabled = true;
+    const carte = cb.closest(".cmd-card"); if(carte) carte.classList.add("fait");
+    const ok = await cmdHonorer(id, true);
+    cmdRendreListe();
+    if(!ok){ afficherToast(`<span>⚠️ Non confirmée par le Sheet — vérifie la liste.</span>`); return; }
+    vibrer([60]);
+    afficherToast(`<span>✓ ${escapeHtml(it ? it.client : "Commande")} honorée</span><button type="button">Annuler</button>`, async () => {
+      $("cmdToast").style.display = "none";
+      await cmdHonorer(id, false); cmdRendreListe();
+    });
+  });
+  cmdRendreListe();
+  cmdLire().then(() => { remplirClients(); cmdRendreListe(); }).catch(() => {
+    if($("cmdListe") && !cmdItems.length) $("cmdListe").innerHTML = `<p class="error-msg">✗ Impossible de charger la liste. Vérifie ta connexion.</p>`;
+  });
+
+  // --- enregistrement
+  const err = m => { statusEl.textContent = "⚠️ " + m; statusEl.className = "status err"; };
+  $("cmdForm").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    if(SCRIPT_URL.indexOf("COLLE_ICI") === 0){ err("Configure d'abord l'URL du script."); return; }
+    const client = $("cm_client").value.trim(), date = $("cm_date").value;
+    const qte = num("cm_qte"), prix = num("cm_prix");
+    if(!client) return err("Le nom du client est obligatoire.");
+    if(!type) return err("Choisis professionnel ou particulier.");
+    if(!date) return err("La date de livraison souhaitée est obligatoire.");
+    if(!(qte > 0) && !(prix > 0)) return err("Renseigne la quantité ou le prix (l'un des deux suffit).");
+    let origine = $("cm_origine").value;
+    if(origine === "Autre"){ const p = $("cm_origine_autre").value.trim(); origine = p ? "Autre : " + p : "Autre"; }
+    try{ localStorage.setItem("cmdOrigine", $("cm_origine").value); }catch(e){}
+    const payload = {
+      mode: "commande", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      origine: origine, client: client, type: type, adresse: $("cm_adresse").value.trim(), tel: $("cm_tel").value.trim(), mail: $("cm_mail").value.trim(),
+      qualite: $("cm_qualite").value, qte: qte > 0 ? Math.round(qte) : null, prix: prix > 0 ? Math.round(prix * 100) / 100 : null,
+      base: type === "Pro" ? "HT" : "TTC", qteCalc: iq.classList.contains("calc") && qte > 0, prixCalc: ip.classList.contains("calc") && prix > 0, date: date
+    };
+    saveBtn.disabled = true;
+    statusEl.textContent = "Enregistrement…"; statusEl.className = "status pending";
+    try{ await cmdPoster(payload); }
+    catch(e){ statusEl.textContent = "✗ Échec de l'envoi — vérifie ta connexion et réessaie."; statusEl.className = "status err"; saveBtn.disabled = false; return; }
+    let conf = false;
+    for(let i = 0; i < 5 && !conf; i++){
+      await attendre(i === 0 ? 600 : 900);
+      try{ await cmdLire(); cmdRendreListe(); conf = cmdItems.some(x => x.id === payload.id); }catch(e){ /* nouvelle tentative */ }
+    }
+    saveBtn.disabled = false;
+    if(!conf){ statusEl.textContent = "Envoyée, mais non confirmée par le Sheet — vérifie la liste ci-dessous avant de la ressaisir."; statusEl.className = "status err"; return; }
+    statusEl.textContent = "✓ Commande enregistrée : " + client + " · pour le " + fmtDateJJMM(date);
+    statusEl.className = "status ok";
+    if(clientsVente.indexOf(client) === -1 && !clientsVente.some(n => cmdNorm(n) === cmdNorm(client))) clientsVente.push(client);
+    remplirClients();
+    ["cm_client", "cm_adresse", "cm_tel", "cm_mail", "cm_date", "cm_origine_autre"].forEach(id => { $(id).value = ""; });
+    $("cm_client_aide").textContent = "";
+    $("cm_qualite").value = ""; iq.value = ""; ip.value = ""; man.qte = false; man.prix = false; type = ""; majType();
+    vibrer([80, 60, 160]);
+  });
 }
 
 function renderVenteSaisie(){
