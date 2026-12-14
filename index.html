@@ -635,6 +635,7 @@
   .cmd-card.today{ border-left-color:#E0A030; }
   .cmd-card.late{ border-left-color:var(--danger); }
   .cmd-card.fait{ opacity:.35; }
+  .cmd-card.livree{ border-left-color:#7FA88A; background:#F1F6F1; }
   .cmd-main{ flex:1; min-width:0; }
   .cmd-top{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:13px; }
   .cmd-date{ font-weight:800; color:var(--green-deep); text-transform:capitalize; }
@@ -2655,12 +2656,11 @@ function cmdPrixTexte(it){
 function cmdRendreListe(){
   const box = document.getElementById("cmdListe"), nb = document.getElementById("cmdNb");
   if(!box) return;
-  if(nb) nb.textContent = cmdItems.length ? "(" + cmdItems.length + ")" : "";
-  if(!cmdItems.length){ box.innerHTML = `<p class="loading-msg">Aucune commande à honorer.</p>`; return; }
-  box.innerHTML = cmdItems.map(it => {
-    const j = cmdJoursAvant(it.date);
-    const cls = j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : ""));
-    const quand = j === null ? "" : (j < 0 ? "en retard de " + (-j) + " j" : (j === 0 ? "aujourd'hui" : (j === 1 ? "demain" : "dans " + j + " j")));
+  if(nb) nb.textContent = "";
+  const carte = (it, mode) => {
+    const j = mode === "livree" ? null : cmdJoursAvant(it.date);
+    const cls = mode === "livree" ? " livree" : (j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : "")));
+    const quand = mode === "livree" ? ("livrée" + (it.honoreeLe ? " le " + fmtDateJJMM(it.honoreeLe) : "")) : j === null ? "" : (j < 0 ? "en retard de " + (-j) + " j" : (j === 0 ? "aujourd'hui" : (j === 1 ? "demain" : "dans " + j + " j")));
     const ligne = [];
     if(it.qualite) ligne.push(escapeHtml(it.qualite));
     if(it.qte != null) ligne.push(`<span class="${it.qteCalc ? "calc" : ""}">${fmtN(it.qte)} g${it.qteCalc ? " (calculé)" : ""}</span>`);
@@ -2680,9 +2680,16 @@ function cmdRendreListe(){
         ${it.prepa ? `<div class="cmd-prepa">✓ Préparée${it.numero ? " · facture " + escapeHtml(it.numero) : ""}</div>` : ""}
         <div class="cmd-meta">${it.origine ? "Reçue de " + escapeHtml(it.origine) : ""}${it.origine && it.saisie ? " · " : ""}${it.saisie ? "saisie le " + escapeHtml(fmtDateJJMM(it.saisie)) : ""}</div>
       </div>
-      <label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande honorée"><span>Honorée</span></label>
+      ${mode === "preparer" ? "" : `<label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande livrée"${mode === "livree" ? " checked" : ""}><span>Livrée</span></label>`}
     </div>`;
-  }).join("");
+  };
+  const prep = cmdItems.filter(x => !x.honoree && !x.prepa), liv = cmdItems.filter(x => !x.honoree && x.prepa),
+        fait = cmdItems.filter(x => x.honoree).sort((a, b) => (b.honoreeLe || "") < (a.honoreeLe || "") ? -1 : 1).slice(0, 20);
+  const sec = (titre, arr, mode, vide) => `<p class="section-title" style="margin:16px 0 8px;">${titre} <span class="unit">(${arr.length})</span></p>` +
+    (arr.length ? arr.map(i => carte(i, mode)).join("") : `<p class="loading-msg">${vide}</p>`);
+  box.innerHTML = sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
+    sec("À livrer (préparées)", liv, "livrer", "Aucune commande à livrer.") +
+    sec("Livrées (20 dernières)", fait, "livree", "Aucune commande livrée.");
 }
 
 // Coche / décoche « honorée » : écrit dans le Sheet, puis relit la liste pour confirmer.
@@ -2690,7 +2697,7 @@ async function cmdHonorer(id, honoree){
   try{ await cmdPoster({ mode: "commandeHonorer", id: id, honoree: honoree }); }catch(e){ return false; }
   for(let i = 0; i < 5; i++){
     await attendre(i === 0 ? 600 : 900);
-    try{ await cmdLire(); if(cmdItems.some(x => x.id === id) !== honoree) return true; }catch(e){ /* nouvelle tentative */ }
+    try{ await cmdLire(); const n = cmdItems.find(x => x.id === id); if(n && !!n.honoree === honoree) return true; }catch(e){ /* nouvelle tentative */ }
   }
   return false;
 }
@@ -2746,8 +2753,7 @@ function renderCommandeSaisie(){
         <button type="submit" class="save-btn" id="cmdSaveBtn" style="background:#980000;">Enregistrer la commande</button>
         <div class="status" id="cmdStatus"></div>
       </form>
-      <p class="section-title" style="margin-top:22px;">Commandes à honorer <span class="unit" id="cmdNb"></span></p>
-      <p class="type-aide" style="margin:-4px 0 8px 2px;">Classées par date souhaitée. Coche « Honorée » : la commande quitte la liste (elle reste dans l'onglet « Commandes » du Sheet).</p>
+      <p class="type-aide" style="margin:18px 0 4px 2px;">Appuie sur une commande pour la préparer. Une fois préparée, elle passe dans « À livrer » ; coche « Livrée » à la remise (elle reste consultable dans « Livrées »).</p>
       <div id="cmdListe"><p class="loading-msg">Chargement…</p></div>
       <div id="cmdToast" class="cmd-toast" style="display:none;"></div>
     </main>`;
@@ -2839,11 +2845,12 @@ function renderCommandeSaisie(){
     const id = cb.dataset.id, it = cmdItems.find(x => x.id === id);
     cb.disabled = true;
     const carte = cb.closest(".cmd-card"); if(carte) carte.classList.add("fait");
-    const ok = await cmdHonorer(id, true);
+    const val = cb.checked, ok = await cmdHonorer(id, val);
     cmdRendreListe();
     if(!ok){ afficherToast(`<span>⚠️ Non confirmée par le Sheet — vérifie la liste.</span>`); return; }
     vibrer([60]);
-    afficherToast(`<span>✓ ${escapeHtml(it ? it.client : "Commande")} honorée</span><button type="button">Annuler</button>`, async () => {
+    if(!val){ afficherToast(`<span>↩ ${escapeHtml(it ? it.client : "Commande")} remise dans « À livrer »</span>`); return; }
+    afficherToast(`<span>✓ ${escapeHtml(it ? it.client : "Commande")} livrée</span><button type="button">Annuler</button>`, async () => {
       $("cmdToast").style.display = "none";
       await cmdHonorer(id, false); cmdRendreListe();
     });
@@ -3056,7 +3063,7 @@ function renderCommandePrepa(id){
     }
     $("pp_save").disabled = false; $("pp_fact").disabled = false;
     if(!ok){ st.textContent = "Envoyée, mais non confirmée par le Sheet — réessaie."; st.className = "status err"; return null; }
-    st.textContent = "✓ Préparation enregistrée"; st.className = "status ok"; vibrer([60]);
+    st.textContent = "✓ Préparée — la commande passe dans « À livrer »"; st.className = "status ok"; vibrer([60]);
     return cmdItems.find(x => x.id === id);
   }
   $("pp_save").addEventListener("click", enregistrer);
