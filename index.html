@@ -600,6 +600,7 @@
   .pp-ligne{ display:grid; grid-template-columns:1fr 72px 92px 34px; gap:6px; margin-bottom:8px; align-items:center; }
   .pp-ligne select, .pp-ligne input{ padding:10px 8px; font-size:15px; border:1.5px solid #D9D2C0; border-radius:10px; background:#fff; width:100%; box-sizing:border-box; min-width:0; }
   .pp-ligne input.calc{ background:#FFF1E0; color:#B5540A; font-style:italic; border-color:#E7B98A; }
+  .pp-kg{ grid-column:1 / -1; font-size:12px; color:var(--ink-soft); margin:-2px 0 2px 2px; }
   .pp-del{ border:none; background:#F0E6E6; color:var(--danger); border-radius:8px; height:38px; font-size:16px; }
   .pp-add{ border:1.5px dashed var(--green-mid); background:transparent; color:var(--green-mid); border-radius:10px; padding:10px; width:100%; font-weight:700; font-size:14px; }
   .pp-tot{ background:var(--card); border-radius:12px; padding:8px 14px; margin-top:12px; box-shadow:0 1px 4px rgba(31,61,43,.10); }
@@ -3000,14 +3001,25 @@ function renderCommandePrepa(id){
       return { q: l.q, poids: Math.round(num(l.poids)) || 0, prix: isFinite(prix) ? prix : 0, calc: !l.manual && auto != null, taux: cmdTaux(type, l.q) };
     });
   }
+  // Prix au kg de chaque ligne (TTC et HT), calculé d'après le prix de la ligne et son poids.
+  function majKg(lc){
+    const t = cmdTotaux(type, lc);
+    document.querySelectorAll("#pp_lignes .pp-ligne").forEach((row, i) => {
+      const l = lc[i], el = row.querySelector(".pp-kg"); if(!el) return;
+      if(!l || !(l.poids > 0) || !(l.prix > 0)){ el.textContent = ""; return; }
+      el.innerHTML = `<b>${fmtEur(t.lignes[i].ttc * 1000 / l.poids)}/kg TTC</b> · ${fmtEur(t.lignes[i].ht * 1000 / l.poids)}/kg HT`;
+    });
+  }
   function totaux(){
     const lc = lignesCalc(), valides = lc.filter(l => l.poids > 0), t = cmdTotaux(type, valides);
+    majKg(lc);
     const poids = valides.reduce((s, l) => s + l.poids, 0);
     $("pp_tot").innerHTML = `
       <div class="pp-row"><span>Poids préparé</span><b>${fmtN(poids)} g${it.qte != null ? ` <small>(demandé : ${fmtN(it.qte)} g)</small>` : ""}</b></div>
       <div class="pp-row"><span>Total HT</span><b>${fmtEur(t.ht)}</b></div>
       <div class="pp-row"><span>TVA</span><b>${fmtEur(t.tva)}</b></div>
-      <div class="pp-row pp-big"><span>Total TTC</span><b>${fmtEur(t.ttc)}</b></div>`;
+      <div class="pp-row pp-big"><span>Total TTC</span><b>${fmtEur(t.ttc)}</b></div>
+      ${poids > 0 ? `<div class="pp-row"><span>Prix moyen au kg</span><b>${fmtEur(t.ttc * 1000 / poids)} TTC <small>· ${fmtEur(t.ht * 1000 / poids)} HT</small></b></div>` : ""}`;
     return { lc: valides, t: t };
   }
   function dessiner(){
@@ -3018,6 +3030,7 @@ function renderCommandePrepa(id){
         <input type="number" inputmode="numeric" min="0" step="1" data-f="poids" placeholder="g" value="${escapeHtml(l.poids)}">
         <input type="number" inputmode="decimal" min="0" step="0.01" data-f="prix" placeholder="€ ${base}" value="${l.manual ? escapeHtml(l.prix) : (auto != null ? auto.toFixed(2) : "")}" class="${!l.manual && auto != null ? "calc" : ""}">
         <button type="button" class="pp-del" data-del="${i}" aria-label="Supprimer la ligne">✕</button>
+        <div class="pp-kg"></div>
       </div>`;
     }).join("");
     totaux();
