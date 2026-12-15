@@ -834,6 +834,11 @@
   .bkpi{ background:#F5F1E8; border-radius:12px; padding:9px 10px; }
   .bkpi b{ display:block; font-size:19px; color:var(--green-deep); } .bkpi span{ font-size:12px; color:var(--ink-soft); }
   .bupd{ text-align:center; font-size:12px; color:var(--ink-soft); margin:2px 0 18px; }
+  .eau-leg{ display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:var(--ink-soft); margin:0 0 6px; }
+  .eau-leg span{ display:flex; align-items:center; gap:5px; }
+  .eau-leg i{ display:inline-block; width:11px; height:11px; border-radius:2px; }
+  .eau-leg i.ln{ width:16px; height:0; border-top:2px dashed #22291F; border-radius:0; }
+  .eau-info{ font-size:13px; color:var(--ink); background:#F7F4EA; border-radius:10px; padding:8px 10px; margin-top:6px; line-height:1.45; }
   /* ---------- Version ordinateur (fenêtre large) ---------- */
   @media (min-width: 900px){
     html, body{ background:#EAE5D6; }
@@ -1223,11 +1228,269 @@ function dessinerBilan(d){
     html += `<div class="brow"><div class="l"><span>${escapeHtml(l.label)}</span><span>${nf((l.taux || 0) * 100)} %</span></div>${barre((l.taux || 0) * 100, clsTaux(l.taux))}
       <div class="s">${nf(l.cumul)} / ${nf(l.besoins)} mm (pluie ${nf(l.pluie)} + arrosage ${nf(l.arrosage)}) · ${l.dernierArrosage ? "arrosé le " + fmtDateJJMM(l.dernierArrosage).slice(0, 5) : "jamais arrosé"}</div></div>`;
   });
-  html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Vert ≥ 90 % · orange 70–90 % · rouge < 70 % des besoins. Triées de la plus en manque à la mieux servie.</div></div>`;
+  html += `<div class="s" style="font-size:12px;color:var(--ink-soft)">Vert ≥ 90 % · orange 70–90 % · rouge < 70 % des besoins. Triées de la plus en manque à la mieux servie.</div>
+    <button class="btn-sec" id="openEauGraph" type="button" style="width:100%;margin-top:10px">📊 Graphique de l'année par parcelle (eau + récoltes)</button></div>`;
 
   el.innerHTML = html;
   const rf = document.getElementById("bilanRefresh");
   if(rf) rf.addEventListener("click", ev => { ev.preventDefault(); renderBilan(true); });
+  const og = document.getElementById("openEauGraph");
+  if(og) og.addEventListener("click", () => renderEauAnnuelle());
+}
+
+/* ============================================================
+   💧 BILAN › EAU — graphique annuel par parcelle
+   Barres : pluie (Tallard) + arrosage de la parcelle, par mois, de janvier N à mars N+1.
+   Bande : besoin ETc = Kc × ETP (Kc bas → haut), ligne pointillée : Kc médian.
+   Bandeau : cycle de Tuber melanosporum (« Truffe et trufficulture », p. 371) + saison de récolte.
+   Dessous : récolte brute de la campagne N/N+1 comparée à N-1/N.
+   ============================================================ */
+let eauCache = null, eauAnnee = null, eauParcelle = "pilles", eauMoisSel = null;
+const MOIS_COURTS = ["Jan","Fév","Mar","Avr","Mai","Juin","Juil","Août","Sep","Oct","Nov","Déc"];
+const MOIS_LETTRES = ["J","F","M","A","M","J","J","A","S","O","N","D"];
+const MOIS_LONGS = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+// Cycle mois par mois, d'après « Truffe et trufficulture », p. 371 (schéma du cycle annuel).
+const CYCLE_MELANO = ["Les truffes sont récoltées", "Les spores ensemencent le milieu", "Les spores germent et induisent des mycorhizes",
+  "Le mycélium colonise le sol et induit aussi des mycorhizes", "La sexualité du champignon a lieu", "Les truffettes sont formées",
+  "Les truffettes grossissent peu", "Les truffes grossissent rapidement", "Les truffes grossissent", "Les truffes évoluent lentement",
+  "Les truffes mûrissent", "Les truffes sont mûres"];
+// Regroupement pour le bandeau (mois 1 à 12) : [début, fin, libellé, libellé court, couleur fond, couleur texte]
+const PHASES_MELANO = [
+  [1, 1, "Récolte", "Réc.", "#F4E1D2", "#7A3A12"],
+  [2, 4, "Spores → mycorhizes", "Mycor.", "#E6E9F5", "#3C3489"],
+  [5, 5, "Sexualité", "Sex.", "#EFE3F3", "#6B2C7A"],
+  [6, 6, "Formation", "Form.", "#DFF1E8", "#085041"],
+  [7, 10, "Grossissement des truffes", "Gross.", "#FAEEDA", "#633806"],
+  [11, 12, "Maturation", "Mat.", "#F4E1D2", "#7A3A12"]
+];
+const COUL_PLUIE = "#3B7BBF", COUL_ARRO = "#2E9C7A", COUL_REC = "#B5540A", COUL_REC_PREC = "#D9C7B3";
+
+function campagneParDefaut(){
+  const d = new Date(), m = d.getMonth() + 1;
+  return m <= 3 ? d.getFullYear() - 1 : d.getFullYear();
+}
+function ymDe(an, m){ return an + "-" + String(m).padStart(2, "0"); }
+
+function renderEauAnnuelle(){
+  currentTab = null; currentLigne = null; stopCarte();
+  app.innerHTML = `
+    <header class="compact"><div class="back-row"><button class="back-btn" id="backBtn">‹</button></div><h1>Eau et récoltes</h1></header>
+    <main class="compact wide"><div id="eauBody"><p class="loading-msg">Chargement…</p></div></main>`;
+  document.getElementById("backBtn").addEventListener("click", () => renderBilan());
+  if(!eauCache){ try { eauCache = JSON.parse(localStorage.getItem("bilanEauDernier") || "null"); } catch(e){} }
+  if(eauCache) dessinerEau();
+  let essai = 0;
+  const lancer = () => fetchJSONP("bilanEau", null, 40000).then(d => {
+      if(d && d.ok){ eauCache = d; try { localStorage.setItem("bilanEauDernier", JSON.stringify(d)); } catch(e){} }
+      else if(!eauCache){ const b = document.getElementById("eauBody"); if(b) b.innerHTML = `<p class="status err">✗ ${escapeHtml((d && d.error) || "Réponse inattendue du script — as-tu ajouté BilanEau.gs et redéployé ?")}</p>`; return; }
+      dessinerEau();
+    }).catch(() => {
+      if(++essai < 3) return lancer();
+      const b = document.getElementById("eauBody");
+      if(b && !eauCache) b.innerHTML = `<p class="status err">✗ Impossible de charger les données. <button class="btn-main" id="retryEau">Réessayer</button></p>`;
+      const rb = document.getElementById("retryEau"); if(rb) rb.addEventListener("click", renderEauAnnuelle);
+    });
+  lancer();
+}
+
+// Valeurs des 15 mois (janvier N → mars N+1) pour une parcelle.
+function moisEau(d, an, parc){
+  const auj = new Date(), ymAuj = ymDe(auj.getFullYear(), auj.getMonth() + 1), out = [];
+  for(let i = 0; i < 15; i++){
+    const a = an + Math.floor(i / 12), m = i % 12 + 1, ym = ymDe(a, m);
+    const etpMes = d.etpMesuree && d.etpMesuree[ym] != null ? d.etpMesuree[ym] : null;
+    const etp = etpMes != null ? etpMes : (d.etpNormale[m - 1] || 0);
+    const futur = ym > ymAuj;
+    const so = d.sondes && d.sondes[parc] ? d.sondes[parc][ym] : null;
+    out.push({ i, a, m, ym, futur,
+      pluie: futur ? null : ((d.pluie || {})[ym] || 0),
+      arro: futur ? null : (((d.arrosage || {})[parc] || {})[ym] || 0),
+      etp, etpMesuree: etpMes != null,
+      bas: etp * d.kc.bas, med: etp * d.kc.median, haut: etp * d.kc.haut,
+      tmoy: d.meteo && d.meteo[ym] ? d.meteo[ym].tmoy : null, sonde: so });
+  }
+  return out;
+}
+
+function dessinerEau(){
+  const el = document.getElementById("eauBody"); if(!el || !eauCache) return;
+  const d = eauCache;
+  const annees = (d.annees || []).map(Number);
+  const defA = campagneParDefaut();
+  if(!annees.includes(defA)) annees.push(defA);
+  annees.sort();
+  if(eauAnnee == null) eauAnnee = defA;
+  if(!d.parcelles.some(p => p.key === eauParcelle)) eauParcelle = d.parcelles[0].key;
+  const parc = d.parcelles.find(p => p.key === eauParcelle);
+
+  let html = `<div class="bcard"><div class="chips" style="margin-bottom:8px">` +
+    annees.map(a => `<button class="chip${a === eauAnnee ? " on" : ""}" data-an="${a}">Eau ${a} → récolte ${a}/${String(a + 1).slice(2)}</button>`).join("") +
+    `</div><div class="chips" style="margin-bottom:0">` +
+    d.parcelles.map(p => `<button class="chip${p.key === eauParcelle ? " on" : ""}" data-parc="${p.key}">${escapeHtml(p.label)}</button>`).join("") + `</div></div>`;
+
+  html += `<div class="bcard"><h3>💧 ${escapeHtml(parc.label)} — eau reçue, janvier ${eauAnnee} → mars ${eauAnnee + 1}</h3>
+    <div class="eau-leg"><span><i style="background:${COUL_PLUIE}"></i>Pluie (Tallard)</span><span><i style="background:${COUL_ARRO}"></i>Arrosage${parc.surface ? " (" + nf(parc.surface, 2) + " ha)" : ""}</span><span><i class="ln"></i>Besoin ETc (Kc ${nf(d.kc.median, 2)})</span><span><i style="background:rgba(120,120,120,.22)"></i>Kc ${nf(d.kc.bas, 2)} → ${nf(d.kc.haut, 2)}</span></div>
+    <div id="eauSvg"></div><div id="eauInfo" class="eau-info">Touche un mois pour le détail.</div></div>`;
+
+  html += `<div class="bcard"><h3>🧺 Récolte brute — campagne ${eauAnnee}/${String(eauAnnee + 1).slice(2)} et précédente</h3><div id="recSvg"></div></div>`;
+  html += `<div class="bcard"><h3>📅 Eau par saison</h3><div id="saisonTab"></div></div>`;
+  html += `<div class="bupd">Données du ${escapeHtml(d.maj || "")} · <a href="#" id="eauRefresh">Actualiser</a></div>`;
+  el.innerHTML = html;
+
+  el.querySelectorAll("[data-an]").forEach(b => b.addEventListener("click", () => { eauAnnee = Number(b.dataset.an); eauMoisSel = null; dessinerEau(); }));
+  el.querySelectorAll("[data-parc]").forEach(b => b.addEventListener("click", () => { eauParcelle = b.dataset.parc; eauMoisSel = null; dessinerEau(); }));
+  document.getElementById("eauRefresh").addEventListener("click", ev => { ev.preventDefault(); eauCache = null; try { localStorage.removeItem("bilanEauDernier"); } catch(e){} renderEauAnnuelle(); });
+
+  const mois = moisEau(d, eauAnnee, eauParcelle);
+  dessinerGraphEau(mois);
+  dessinerGraphRecolte(d, eauAnnee, eauParcelle);
+  dessinerSaisons(d, eauAnnee, eauParcelle);
+  if(eauMoisSel != null) afficherInfoMois(mois[eauMoisSel]);
+}
+
+function svgTexte(x, y, t, opt){
+  opt = opt || {};
+  return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${opt.fs || 11}" text-anchor="${opt.anchor || "middle"}" fill="${opt.fill || "#5C6B5D"}"${opt.fw ? ` font-weight="${opt.fw}"` : ""}>${t}</text>`;
+}
+function plafondRond(v){
+  if(v <= 0) return 10;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
+function dessinerGraphEau(mois){
+  const box = document.getElementById("eauSvg"); if(!box) return;
+  const W = Math.max(300, Math.round(box.clientWidth || 340));
+  const H = 250, mL = 32, mR = 6, mT = 20, hPlot = 170, yPhase = mT + hPlot + 20, hPhase = 17, yRec = yPhase + hPhase + 3;
+  const HT = yRec + 15;
+  const n = mois.length, slot = (W - mL - mR) / n, bw = Math.min(24, slot * 0.62);
+  const cx = i => mL + slot * (i + 0.5);
+  const maxV = Math.max.apply(null, mois.map(m => Math.max((m.pluie || 0) + (m.arro || 0), m.haut)).concat([10]));
+  const yMax = plafondRond(maxV * 1.08), Y = v => mT + hPlot - v / yMax * hPlot;
+  let s = `<svg viewBox="0 0 ${W} ${HT}" width="100%" height="${HT}" role="img" aria-label="Pluie et arrosage par mois, besoin en eau et cycle de la truffe">`;
+  // grille
+  for(let k = 0; k <= 4; k++){
+    const v = yMax * k / 4, y = Y(v);
+    s += `<line x1="${mL}" x2="${W - mR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${k ? "#ECE7DA" : "#C9C2B0"}" stroke-width="1"/>`;
+    s += svgTexte(mL - 4, y + 4, nf(v), { anchor: "end", fs: 10 });
+  }
+  s += svgTexte(4, 10, "mm", { anchor: "start", fs: 10 });
+  // séparation d'année
+  const xSep = mL + slot * 12;
+  s += `<line x1="${xSep.toFixed(1)}" x2="${xSep.toFixed(1)}" y1="${mT}" y2="${yRec + 12}" stroke="#B9B29E" stroke-width="1" stroke-dasharray="2 3"/>`;
+  s += svgTexte(xSep + 3, mT + 9, String(mois[12].a), { anchor: "start", fs: 10 });
+  // bande Kc bas → haut, puis ligne Kc médian
+  const haut = mois.map((m, i) => `${cx(i).toFixed(1)},${Y(m.haut).toFixed(1)}`), bas = mois.map((m, i) => `${cx(i).toFixed(1)},${Y(m.bas).toFixed(1)}`).reverse();
+  s += `<polygon points="${haut.concat(bas).join(" ")}" fill="rgba(120,120,120,.18)"/>`;
+  // barres
+  mois.forEach((m, i) => {
+    const x = cx(i) - bw / 2;
+    if(m.futur){ s += `<rect x="${x.toFixed(1)}" y="${(mT + hPlot - 2).toFixed(1)}" width="${bw.toFixed(1)}" height="2" fill="#E1DACB"/>`; return; }
+    const yP = Y(m.pluie), yA = Y(m.pluie + m.arro);
+    if(m.pluie > 0) s += `<rect x="${x.toFixed(1)}" y="${yP.toFixed(1)}" width="${bw.toFixed(1)}" height="${(mT + hPlot - yP).toFixed(1)}" fill="${COUL_PLUIE}"/>`;
+    if(m.arro > 0) s += `<rect x="${x.toFixed(1)}" y="${yA.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, yP - yA - 1).toFixed(1)}" fill="${COUL_ARRO}" rx="2"/>`;
+  });
+  s += `<polyline points="${mois.map((m, i) => `${cx(i).toFixed(1)},${Y(m.med).toFixed(1)}`).join(" ")}" fill="none" stroke="#22291F" stroke-width="1.6" stroke-dasharray="6 4"/>`;
+  // ETP mesurée : petit point sur la ligne
+  mois.forEach((m, i) => { if(m.etpMesuree) s += `<circle cx="${cx(i).toFixed(1)}" cy="${Y(m.med).toFixed(1)}" r="2.6" fill="#22291F"/>`; });
+  // mois
+  mois.forEach((m, i) => { s += svgTexte(cx(i), mT + hPlot + 14, slot >= 27 ? MOIS_COURTS[m.m - 1] : MOIS_LETTRES[m.m - 1], { fs: 10.5, fw: eauMoisSel === i ? 700 : null, fill: eauMoisSel === i ? "#1F3D2B" : "#5C6B5D" }); });
+  // bandeau du cycle (p. 371), répété sur les 15 mois
+  const segs = [];
+  PHASES_MELANO.forEach(p => segs.push([p[0] - 1, p[1] - 1, p]));
+  PHASES_MELANO.forEach(p => { if(p[0] <= 3) segs.push([p[0] - 1 + 12, Math.min(p[1], 3) - 1 + 12, p]); });
+  segs.forEach(([a, b, p]) => {
+    const x0 = mL + slot * a + 1, w = slot * (b - a + 1) - 2;
+    s += `<rect x="${x0.toFixed(1)}" y="${yPhase}" width="${w.toFixed(1)}" height="${hPhase}" rx="4" fill="${p[4]}"/>`;
+    const lab = p[2].length * 5.6 < w - 4 ? p[2] : (p[3].length * 5.6 < w - 2 ? p[3] : "");
+    if(lab) s += svgTexte(x0 + w / 2, yPhase + 12, escapeHtml(lab), { fs: 10, fill: p[5] });
+  });
+  // saison de récolte (novembre → mars)
+  [[10, 14]].forEach(([a, b]) => {
+    const x0 = mL + slot * a + 1, w = slot * (b - a + 1) - 2;
+    s += `<rect x="${x0.toFixed(1)}" y="${yRec}" width="${w.toFixed(1)}" height="9" rx="4.5" fill="${COUL_REC}" opacity=".85"/>`;
+    s += svgTexte(x0 + w / 2, yRec + 8, "récolte nov → mars", { fs: 8.5, fill: "#fff" });
+  });
+  { const x0 = mL + 1, w = slot * 3 - 2;
+    s += `<rect x="${x0.toFixed(1)}" y="${yRec}" width="${w.toFixed(1)}" height="9" rx="4.5" fill="${COUL_REC}" opacity=".35"/>`; }
+  // zones cliquables
+  mois.forEach((m, i) => { s += `<rect class="eau-hit" data-i="${i}" x="${(mL + slot * i).toFixed(1)}" y="${mT}" width="${slot.toFixed(1)}" height="${(yRec + 10 - mT).toFixed(1)}" fill="${eauMoisSel === i ? "rgba(31,61,43,.06)" : "transparent"}" style="cursor:pointer"/>`; });
+  s += `</svg>`;
+  box.innerHTML = s;
+  box.querySelectorAll(".eau-hit").forEach(r => r.addEventListener("click", () => {
+    eauMoisSel = Number(r.dataset.i);
+    dessinerGraphEau(mois); afficherInfoMois(mois[eauMoisSel]);
+  }));
+}
+
+function afficherInfoMois(m){
+  const el = document.getElementById("eauInfo"); if(!el || !m) return;
+  const tot = (m.pluie || 0) + (m.arro || 0);
+  let t = `<b>${MOIS_LONGS[m.m - 1]} ${m.a}</b> — `;
+  if(m.futur) t += `mois à venir · `;
+  else t += `pluie <b>${nf(m.pluie, 0)} mm</b> + arrosage <b>${nf(m.arro, 0)} mm</b> = <b>${nf(tot, 0)} mm</b> · `;
+  t += `besoin ETc <b>${nf(m.med, 0)} mm</b> (${nf(m.bas, 0)}–${nf(m.haut, 0)}) = Kc × ETP ${m.etpMesuree ? "mesurée" : "normale"} ${nf(m.etp, 0)} mm`;
+  if(!m.futur && m.med > 0) t += ` · <b>${nf(tot / m.med * 100, 0)} %</b> du besoin`;
+  if(m.tmoy != null) t += ` · T moy. ${nf(m.tmoy, 1)} °C`;
+  if(m.sonde) t += ` · sonde : pF ${m.sonde.pf == null ? "–" : nf(m.sonde.pf, 2)}, sol ${m.sonde.tsol == null ? "–" : nf(m.sonde.tsol, 1) + " °C"}`;
+  t += `<br><span style="color:#7A3A12">Cycle : ${CYCLE_MELANO[m.m - 1]}.</span>`;
+  el.innerHTML = t;
+}
+
+function dessinerGraphRecolte(d, an, parc){
+  const box = document.getElementById("recSvg"); if(!box) return;
+  const rec = (d.recolte || {})[parc] || {};
+  const cols = [[11, 0], [12, 0], [1, 1], [2, 1], [3, 1]]; // [mois, décalage d'année]
+  const cur = cols.map(([m, k]) => (rec[ymDe(an + k, m)] || 0) / 1000);
+  const prec = cols.map(([m, k]) => (rec[ymDe(an - 1 + k, m)] || 0) / 1000);
+  const totC = cur.reduce((a, b) => a + b, 0), totP = prec.reduce((a, b) => a + b, 0);
+  const lab = a => a + "/" + String(a + 1).slice(2);
+  // Campagne en cours : comparaison à la même période de la campagne précédente (mois écoulés seulement).
+  const auj = new Date(), ymAuj = ymDe(auj.getFullYear(), auj.getMonth() + 1);
+  const ecoules = cols.map(([m, k]) => ymDe(an + k, m) <= ymAuj);
+  const enCours = ecoules.some(x => !x) && ecoules.some(x => x);
+  const precMeme = prec.reduce((a, v, i) => a + (ecoules[i] ? v : 0), 0);
+  const base = enCours ? precMeme : totP;
+  const ecart = totC > 0 && base > 0 ? " · " + (totC >= base ? "+" : "") + nf((totC / base - 1) * 100, 0) + " %" : "";
+  let html = `<div class="bkpis"><div class="bkpi"><b>${nf(totC, 2)} kg</b><span>campagne ${lab(an)}${enCours ? " (en cours)" : ""}${ecart}</span></div><div class="bkpi"><b>${totP > 0 ? nf(totP, 2) + " kg" : "–"}</b><span>campagne ${lab(an - 1)}${enCours && totP > 0 ? " · " + nf(precMeme, 2) + " kg à la même période" : ""}</span></div></div>`;
+  if(totC === 0 && totP === 0){
+    box.innerHTML = html + `<div class="bsub">Pas encore de poids brut saisi pour cette parcelle sur ces deux campagnes.</div>`;
+    return;
+  }
+  const W = Math.max(300, Math.round(box.clientWidth || 340)), H = 160, mL = 32, mR = 6, mT = 18, hP = 112;
+  const slot = (W - mL - mR) / 5, bw = Math.min(20, slot * 0.3);
+  const yMax = plafondRond(Math.max.apply(null, cur.concat(prec, [0.1])) * 1.1), Y = v => mT + hP - v / yMax * hP;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Récolte brute par mois, deux campagnes">`;
+  for(let k = 0; k <= 3; k++){ const v = yMax * k / 3, y = Y(v); s += `<line x1="${mL}" x2="${W - mR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${k ? "#ECE7DA" : "#C9C2B0"}"/>` + svgTexte(mL - 4, y + 4, nf(v, v < 1 ? 1 : 0), { anchor: "end", fs: 10 }); }
+  s += svgTexte(4, 10, "kg", { anchor: "start", fs: 10 });
+  cols.forEach(([m], i) => {
+    const c = mL + slot * (i + 0.5);
+    if(prec[i] > 0) s += `<rect x="${(c - bw - 1).toFixed(1)}" y="${Y(prec[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(mT + hP - Y(prec[i])).toFixed(1)}" fill="${COUL_REC_PREC}" rx="2"/>`;
+    if(cur[i] > 0) s += `<rect x="${(c + 1).toFixed(1)}" y="${Y(cur[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(mT + hP - Y(cur[i])).toFixed(1)}" fill="${COUL_REC}" rx="2"/>`;
+    s += svgTexte(c, mT + hP + 15, MOIS_COURTS[m - 1], { fs: 10.5 });
+  });
+  s += `</svg>`;
+  html += `<div class="eau-leg"><span><i style="background:${COUL_REC_PREC}"></i>${lab(an - 1)}</span><span><i style="background:${COUL_REC}"></i>${lab(an)}</span></div>` + s;
+  if(d.recolteRemplacements) html += `<div class="bsub" style="font-size:12px">Poids brut non lavé. ${d.recolteRemplacements} pesée${d.recolteRemplacements > 1 ? "s" : ""} sans brut : le lavé (ou le net) a été pris à la place.</div>`;
+  box.innerHTML = html;
+}
+
+// Cumuls par saison pour la campagne : hiver = déc. N-1 → fév. N, puis printemps, été, automne de N.
+function dessinerSaisons(d, an, parc){
+  const box = document.getElementById("saisonTab"); if(!box) return;
+  const tous = moisEau(d, an - 1, parc).slice(11, 12).concat(moisEau(d, an, parc).slice(0, 11));
+  const saisons = [["Hiver", "déc. " + (an - 1) + " → fév.", 0, 3], ["Printemps", "mars → mai", 3, 6], ["Été", "juin → août", 6, 9], ["Automne", "sept. → nov.", 9, 12]];
+  let t = `<table class="bilan-table" style="width:100%"><tr><th>Saison</th><th>Pluie</th><th>Arros.</th><th>Total</th><th>Besoin</th><th>%</th></tr>`;
+  saisons.forEach(([nom, per, a, b]) => {
+    const ms = tous.slice(a, b), passes = ms.filter(m => !m.futur);
+    const p = passes.reduce((s, m) => s + m.pluie, 0), r = passes.reduce((s, m) => s + m.arro, 0), be = ms.reduce((s, m) => s + m.med, 0);
+    const pct = passes.length && be > 0 ? (p + r) / be : null;
+    t += `<tr><td><b>${nom}</b><br><span style="font-size:11px;color:var(--ink-soft)">${per}${passes.length < ms.length ? " (en cours)" : ""}</span></td><td>${passes.length ? nf(p) : "–"}</td><td>${passes.length ? nf(r) : "–"}</td><td><b>${passes.length ? nf(p + r) : "–"}</b></td><td>${nf(be)}</td><td>${pct == null ? "–" : nf(pct * 100) + " %"}</td></tr>`;
+  });
+  { const passes = tous.filter(m => !m.futur), p = passes.reduce((s, m) => s + m.pluie, 0), r = passes.reduce((s, m) => s + m.arro, 0), be = tous.reduce((s, m) => s + m.med, 0);
+    t += `<tr><td>Année<br><span style="font-size:11px">déc. → nov.</span></td><td>${nf(p)}</td><td>${nf(r)}</td><td>${nf(p + r)}</td><td>${nf(be)}</td><td>${be > 0 ? nf((p + r) / be * 100) + " %" : "–"}</td></tr>`; }
+  t += `</table><div class="bsub" style="font-size:12px;margin-top:6px">En mm. Besoin = Kc médian × ETP. Ces cumuls par saison serviront à comparer, année après année, l'eau reçue et la récolte de l'hiver suivant.</div>`;
+  box.innerHTML = t;
 }
 
 /* ============================================================
