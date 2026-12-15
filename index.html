@@ -2867,8 +2867,8 @@ async function renderConsultationPoids(){
 }
 
 /* ---------- Vente : qualité, prix au kg, poids ---------- */
-const QUALITES_VENTE_UI = ["Brisure", "Morceaux", "2e choix", "1er choix", "Extra"];
-const CLES_QUALITES = { "Brisure": "brisure", "Morceaux": "morceaux", "2e choix": "choix2", "1er choix": "choix1", "Extra": "extra" };
+const QUALITES_VENTE_UI = ["Brisure", "Morceaux", "2e choix", "1er choix", "Extra", "Brumale"];
+const CLES_QUALITES = { "Brisure": "brisure", "Morceaux": "morceaux", "2e choix": "choix2", "1er choix": "choix1", "Extra": "extra", "Brumale": "brumale" };
 let signatureVentesConnue = null;
 const CLIENTS_DEFAUT = ["Particulier", "Restaurateur", "Grossiste", "Marché", "Autre professionnel"];
 let clientsVente = CLIENTS_DEFAUT.slice();
@@ -2907,6 +2907,9 @@ async function lireVentes(){
 /* ---------- Commandes : saisie + liste à honorer (triée par date souhaitée) ---------- */
 const CMD_ORIGINES_UI = ["Paul", "René", "Charles", "Site internet", "Autre"];
 const CMD_QUALITES_DEFAUT = ["Extra", "1er choix", "2e choix (beaux morceaux)", "Petits morceaux", "Brisure"];
+// Tuber brumale : toujours proposée dans les commandes, même absente de la grille de prix (prix à saisir à la main).
+const CMD_QUALITE_BRUMALE = "Brumale (Tuber brumale)";
+function avecBrumale(liste){ return liste.some(q => /brumale/i.test(q)) ? liste : liste.concat([CMD_QUALITE_BRUMALE]); }
 let cmdItems = [], cmdContacts = [];
 
 function cmdNorm(t){ return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
@@ -3090,7 +3093,7 @@ function renderCommandeSaisie(){
     const g = grillesPrixCache && (grillesPrixCache.btc || grillesPrixCache.btb);
     const noms = [];
     ((g && g.lignes) || []).forEach(l => { if(l.qualite && noms.indexOf(l.qualite) === -1) noms.push(l.qualite); });
-    const liste = noms.length ? noms : CMD_QUALITES_DEFAUT, sel = $("cm_qualite"), val = sel.value;
+    const liste = avecBrumale(noms.length ? noms : CMD_QUALITES_DEFAUT), sel = $("cm_qualite"), val = sel.value;
     sel.innerHTML = `<option value="">— non précisée —</option>` + liste.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
     sel.value = liste.indexOf(val) !== -1 ? val : "";
   }
@@ -3257,7 +3260,7 @@ function renderCommandePrepa(id){
   const qualites = (() => {
     const g = grillesPrixCache && (grillesPrixCache.btc || grillesPrixCache.btb), n = [];
     ((g && g.lignes) || []).forEach(l => { if(l.qualite && n.indexOf(l.qualite) === -1) n.push(l.qualite); });
-    return n.length ? n : CMD_QUALITES_DEFAUT;
+    return avecBrumale(n.length ? n : CMD_QUALITES_DEFAUT);
   })();
   let lignes;
   if(it.prepa && it.prepa.lignes && it.prepa.lignes.length){
