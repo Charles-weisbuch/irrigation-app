@@ -643,6 +643,9 @@
   .cmd-bl{ border:1.5px solid #411515; background:#fff; color:#411515; border-radius:999px; font-size:12px; font-weight:700; padding:4px 10px; margin-top:6px; cursor:pointer; }
   @media print{ .bl-wrap{ background:#fff; padding:0; } .bl-img{ box-shadow:none; max-width:none; border-radius:0; } }
   .cm-2{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .cm-remise{ margin:-4px 0 10px; padding:8px 12px; border-radius:10px; font-size:13.5px; font-weight:600; }
+  .cm-remise.moins{ background:#E8F3EA; color:#1F5A33; border:1px solid #A9CDB0; }
+  .cm-remise.plus{ background:#FDF0E2; color:#8A4A10; border:1px solid #E7B98A; }
   .heures-compact .field input.calc{ background:#FFF1E0; color:#B5540A; font-style:italic; border-color:#E7B98A; }
   .cmd-card{ background:var(--card); border-radius:14px; padding:10px 8px 10px 12px; margin-bottom:8px; border-left:5px solid #A9CDB0;
     box-shadow:0 1px 4px rgba(31,61,43,.10); display:flex; gap:8px; align-items:flex-start; transition:opacity .3s; }
@@ -3074,9 +3077,10 @@ function renderCommandeSaisie(){
           <div class="field"><label>Montant <span class="unit" id="cm_prix_unit">(€)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_prix" placeholder="€"></div>
         </div>
         <div class="cm-2">
-          <div class="field"><label>Prix réf. <span class="unit" id="cm_ref_unit">(€/kg, grille)</span></label><input type="text" id="cm_ref" readonly tabindex="-1" placeholder="—" style="background:#F3EFE6;color:var(--ink-soft);"></div>
-          <div class="field"><label>Prix réel facturé <span class="unit" id="cm_kg_unit">(€/kg)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_kg" placeholder="€/kg"></div>
+          <div class="field"><label>Prix du cours <span class="unit" id="cm_ref_unit">(€/kg, grille)</span></label><input type="text" id="cm_ref" readonly tabindex="-1" placeholder="—" style="background:#F3EFE6;color:var(--ink-soft);"></div>
+          <div class="field"><label>Prix au kg facturé ✏️ <span class="unit" id="cm_kg_unit">(€/kg)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_kg" placeholder="€/kg"></div>
         </div>
+        <div class="cm-remise" id="cm_remise" style="display:none;"></div>
         <p class="type-aide" id="cm_calc_aide" style="margin:-4px 0 10px 2px;"></p>
         <div class="field"><label>Note <span class="unit">(particularités : 2×35 g, sous vide…)</span></label><input type="text" id="cm_note" autocomplete="off" placeholder="ex. 2×35 g"></div>
         <div class="field">
@@ -3154,14 +3158,22 @@ function renderCommandeSaisie(){
           if(!man.kg){ ik.value = kgTxt(k); ik.classList.add("calc"); }
         }
       }
-    } else if(!man.kg && ref != null && !man.prix){ /* rien à calculer sans quantité */ }
+    } else if(!man.kg && ref != null && !man.prix){ ik.value = kgTxt(ref); ik.classList.add("calc"); }
     const aide = $("cm_calc_aide");
     const ecart = (ref != null && num("cm_kg") > 0) ? (num("cm_kg") / ref - 1) * 100 : null;
     let txt = "";
     if(ref == null && (man.qte || man.prix)) txt = "Choisis la qualité et professionnel / particulier pour afficher le prix de la grille.";
     else txt = `Saisis la quantité, puis le montant <b>ou</b> le prix au kg si tu t'écartes de la grille. <span style="color:#B5540A;font-weight:600;">Orange = calculé</span>.`;
-    if(ecart != null && Math.abs(ecart) >= 0.5) txt += ` Prix réel ${ecart > 0 ? "+" : ""}${ecart.toFixed(1).replace(".", ",")} % vs grille.`;
     aide.innerHTML = txt;
+    // remise (ou majoration) par rapport au prix du cours
+    const bx = $("cm_remise"), kgF = num("cm_kg"), qF = num("cm_qte");
+    if(ecart != null && Math.abs(ecart) >= 0.05){
+      const d = (ref - kgF), pc = Math.abs(ecart).toFixed(1).replace(".", ","), b = type === "Pro" ? " HT" : " TTC";
+      const surCmd = qF > 0 ? ` · ${d > 0 ? "−" : "+"}${fmtEur(Math.abs(d) * qF / 1000)} sur la commande` : "";
+      bx.className = "cm-remise " + (d > 0 ? "moins" : "plus");
+      bx.textContent = (d > 0 ? "Remise −" : "Majoration +") + pc + " % · " + (d > 0 ? "−" : "+") + fmtEur(Math.abs(d)) + "/kg" + b + surCmd;
+      bx.style.display = "block";
+    } else bx.style.display = "none";
   }
   function majType(){
     document.querySelectorAll("#cm_type button").forEach(b => b.classList.toggle("on", b.dataset.k === type));
