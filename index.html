@@ -3095,6 +3095,10 @@ function renderCommandeSaisie(){
           <label>Qualité demandée</label>
           <select id="cm_qualite"></select>
         </div>
+        <div class="tva-bar">
+          <span style="font-size:13px;font-weight:700;color:var(--ink-soft)">Prix saisis en</span>
+          <span class="seg"><button type="button" id="cm_ttc">TTC</button><button type="button" id="cm_ht">HT</button></span>
+        </div>
         <div class="cm-2">
           <div class="field"><label>Quantité <span class="unit">(g)</span></label><input type="number" inputmode="numeric" step="1" min="0" id="cm_qte" placeholder="g"></div>
           <div class="field"><label>Montant <span class="unit" id="cm_prix_unit">(€)</span></label><input type="number" inputmode="decimal" step="0.01" min="0" id="cm_prix" placeholder="€"></div>
@@ -3154,10 +3158,17 @@ function renderCommandeSaisie(){
   // --- quantité, montant, prix réel au kg : ce qui est saisi pilote, le reste se calcule (orange) ;
   //     prix réf. = prix au kg de la grille à jour pour cette quantité (indicatif).
   const kgTxt = x => (Math.round(x * 100) / 100).toFixed(2);
+  // TTC / HT : la grille et le Sheet restent dans la base du client (particulier = TTC, pro = HT) ;
+  // les champs affichés suivent le sélecteur (TTC par défaut) et sont convertis au besoin.
+  let modePx = "TTC";   // TTC à chaque ouverture
+  const baseNat = () => type === "Pro" ? "HT" : "TTC";
+  const tauxCmd = () => cmdTaux(type || "Particulier", $("cm_qualite").value);
+  const versAff = x => x == null ? x : (baseNat() === modePx ? x : (modePx === "TTC" ? x * (1 + tauxCmd()) : x / (1 + tauxCmd())));
+  const versNat = x => x == null ? x : (baseNat() === modePx ? x : (modePx === "TTC" ? x / (1 + tauxCmd()) : x * (1 + tauxCmd())));
   function refKg(pts, q){
     if(!pts.length) return null;
-    if(q > 0){ const p = cmdPrixDeQte(pts, q); return p != null ? p * 1000 / q : null; }
-    return pts[0].prix[0] * 1000 / pts[0].poids;
+    if(q > 0){ const p = cmdPrixDeQte(pts, q); return p != null ? versAff(p * 1000 / q) : null; }
+    return versAff(pts[0].prix[0] * 1000 / pts[0].poids);
   }
   function recalc(){
     const q = $("cm_qualite").value, pts = (type && q) ? cmdPoints(type, q) : [];
@@ -3166,7 +3177,7 @@ function renderCommandeSaisie(){
     let qte = man.qte && vq > 0 ? vq : null;
     // quantité manquante : d'après montant ÷ prix réel, sinon d'après la grille
     if(qte == null && man.prix && vp > 0){
-      const g = (man.kg && vk > 0) ? Math.round(vp * 1000 / vk) : (pts.length ? cmdQteDePrix(pts, vp) : null);
+      const g = (man.kg && vk > 0) ? Math.round(vp * 1000 / vk) : (pts.length ? cmdQteDePrix(pts, versNat(vp)) : null);
       if(g != null){ iq.value = String(g); iq.classList.add("calc"); qte = g; }
     }
     const ref = refKg(pts, qte);
@@ -3191,7 +3202,7 @@ function renderCommandeSaisie(){
     // remise (ou majoration) par rapport au prix du cours
     const bx = $("cm_remise"), kgF = num("cm_kg"), qF = num("cm_qte");
     if(ecart != null && Math.abs(ecart) >= 0.05){
-      const d = (ref - kgF), pc = Math.abs(ecart).toFixed(1).replace(".", ","), b = type === "Pro" ? " HT" : " TTC";
+      const d = (ref - kgF), pc = Math.abs(ecart).toFixed(1).replace(".", ","), b = " " + modePx;
       const surCmd = qF > 0 ? ` · ${d > 0 ? "−" : "+"}${fmtEur(Math.abs(d) * qF / 1000)} sur la commande` : "";
       bx.className = "cm-remise " + (d > 0 ? "moins" : "plus");
       bx.textContent = (d > 0 ? "Remise −" : "Majoration +") + pc + " % · " + (d > 0 ? "−" : "+") + fmtEur(Math.abs(d)) + "/kg" + b + surCmd;
@@ -3200,11 +3211,23 @@ function renderCommandeSaisie(){
   }
   function majType(){
     document.querySelectorAll("#cm_type button").forEach(b => b.classList.toggle("on", b.dataset.k === type));
-    const b = type === "Pro" ? " HT" : (type === "Particulier" ? " TTC" : "");
+    const b = " " + modePx;
+    $("cm_ht").classList.toggle("on", modePx === "HT"); $("cm_ttc").classList.toggle("on", modePx === "TTC");
     $("cm_prix_unit").textContent = "(€" + b + ")"; $("cm_kg_unit").textContent = "(€/kg" + b + ")"; $("cm_ref_unit").textContent = "(€/kg" + b + ", grille)";
     recalc();
   }
   document.querySelectorAll("#cm_type button").forEach(b => b.addEventListener("click", () => { type = b.dataset.k; majType(); }));
+  // bascule TTC / HT : les valeurs saisies à la main sont converties pour garder le même prix réel
+  function choisirMode(m){
+    if(m === modePx) return;
+    const t = tauxCmd(), f = m === "TTC" ? (1 + t) : 1 / (1 + t);
+    if(man.prix && num("cm_prix") > 0) ip.value = (Math.round(num("cm_prix") * f * 100) / 100).toFixed(2);
+    if(man.kg && num("cm_kg") > 0) ik.value = kgTxt(num("cm_kg") * f);
+    modePx = m;
+    majType();
+  }
+  $("cm_ttc").addEventListener("click", () => choisirMode("TTC"));
+  $("cm_ht").addEventListener("click", () => choisirMode("HT"));
   iq.addEventListener("input", () => { man.qte = iq.value !== ""; recalc(); });
   ip.addEventListener("input", () => { man.prix = ip.value !== ""; if(man.prix) man.kg = false; recalc(); });
   ik.addEventListener("input", () => { man.kg = ik.value !== ""; if(man.kg) man.prix = false; recalc(); });
@@ -3276,7 +3299,7 @@ function renderCommandeSaisie(){
     ev.preventDefault();
     if(SCRIPT_URL.indexOf("COLLE_ICI") === 0){ err("Configure d'abord l'URL du script."); return; }
     const client = $("cm_client").value.trim(), date = $("cm_date").value;
-    const qte = num("cm_qte"), prix = num("cm_prix");
+    const qte = num("cm_qte"), prix = versNat(num("cm_prix"));
     if(!client) return err("Le nom du client est obligatoire.");
     if(!type) return err("Choisis professionnel ou particulier.");
     if(!date) return err("La date de livraison souhaitée est obligatoire.");
@@ -3289,7 +3312,7 @@ function renderCommandeSaisie(){
       origine: origine, client: client, type: type, adresse: $("cm_adresse").value.trim(), tel: $("cm_tel").value.trim(), mail: $("cm_mail").value.trim(),
       qualite: $("cm_qualite").value, note: $("cm_note").value.trim(), qte: qte > 0 ? Math.round(qte) : null, prix: prix > 0 ? Math.round(prix * 100) / 100 : null,
       base: type === "Pro" ? "HT" : "TTC", qteCalc: iq.classList.contains("calc") && qte > 0, prixCalc: ip.classList.contains("calc") && !man.kg && prix > 0, date: date,
-      prixKg: (qte > 0 && prix > 0) ? Math.round(prix * 1000 / qte * 100) / 100 : null, prixKgRef: num("cm_ref") > 0 ? parseFloat(iref.value) : null
+      prixKg: (qte > 0 && prix > 0) ? Math.round(prix * 1000 / qte * 100) / 100 : null, prixKgRef: parseFloat(iref.value) > 0 ? Math.round(versNat(parseFloat(iref.value)) * 100) / 100 : null
     };
     saveBtn.disabled = true;
     statusEl.textContent = "Enregistrement…"; statusEl.className = "status pending";
