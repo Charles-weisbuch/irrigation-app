@@ -3374,7 +3374,8 @@ function renderCommandePrepa(id){
     return lignes.map(l => {
       const auto = !l.manual ? prixAuto(l) : null;
       const prix = l.manual ? num(l.prix) : (auto != null ? auto : 0);
-      return { q: l.q, poids: Math.round(num(l.poids)) || 0, prix: isFinite(prix) ? prix : 0, calc: !l.manual && auto != null, taux: cmdTaux(type, l.q) };
+      const pts = l.q ? cmdPoints(type, l.q) : [], w = Math.round(num(l.poids)) || 0, ref = (pts.length && w > 0) ? cmdPrixDeQte(pts, w) : null;
+      return { q: l.q, poids: w, prix: isFinite(prix) ? prix : 0, calc: !l.manual && auto != null, taux: cmdTaux(type, l.q), ref: ref };
     });
   }
   // Prix au kg de chaque ligne (TTC et HT), calculé d'après le prix de la ligne et son poids.
@@ -3383,7 +3384,8 @@ function renderCommandePrepa(id){
     document.querySelectorAll("#pp_lignes .pp-ligne").forEach((row, i) => {
       const l = lc[i], el = row.querySelector(".pp-kg"); if(!el) return;
       if(!l || !(l.poids > 0) || !(l.prix > 0)){ el.textContent = ""; return; }
-      el.innerHTML = `<b>${fmtEur(t.lignes[i].ttc * 1000 / l.poids)}/kg TTC</b> · ${fmtEur(t.lignes[i].ht * 1000 / l.poids)}/kg HT`;
+      const rm = (l.ref > 0 && l.prix < l.ref * 0.995) ? ` · <span style="color:#1F5A33;font-weight:700;">remise −${((1 - l.prix / l.ref) * 100).toFixed(1).replace(".", ",")} % (−${fmtEur(l.ref - l.prix)})</span>` : "";
+      el.innerHTML = `<b>${fmtEur(t.lignes[i].ttc * 1000 / l.poids)}/kg TTC</b> · ${fmtEur(t.lignes[i].ht * 1000 / l.poids)}/kg HT${rm}`;
     });
   }
   function totaux(){
@@ -3441,7 +3443,7 @@ function renderCommandePrepa(id){
     if(!lc.length){ st.textContent = "⚠️ Ajoute au moins une ligne avec un poids."; st.className = "status err"; return null; }
     const maj = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const payload = { mode: "commandePrepa", id: id, numero: $("pp_num").value.trim(), date: $("pp_date").value, notes: $("pp_notes").value.trim(), base: base, maj: maj,
-      lignes: lc.map(l => ({ q: l.q, poids: l.poids, prix: l.prix, calc: l.calc, taux: l.taux })) };
+      lignes: lc.map(l => ({ q: l.q, poids: l.poids, prix: l.prix, calc: l.calc, taux: l.taux, ref: l.ref })) };
     $("pp_save").disabled = true; $("pp_fact").disabled = true;
     st.textContent = "Enregistrement…"; st.className = "status pending";
     try{ await cmdPoster(payload); }catch(e){ st.textContent = "✗ Échec de l'envoi — vérifie ta connexion."; st.className = "status err"; $("pp_save").disabled = false; $("pp_fact").disabled = false; return null; }
@@ -3485,14 +3487,16 @@ function blDonnees(it){
   const type = it.type === "Pro" ? "Pro" : "Particulier";
   let lg;
   if(it.prepa && it.prepa.lignes && it.prepa.lignes.length){
-    lg = it.prepa.lignes.map(l => ({ q: l.q || "", poids: Number(l.poids) || 0, prix: Number(l.prix) || 0, taux: l.taux != null ? Number(l.taux) : cmdTaux(type, l.q) }));
+    lg = it.prepa.lignes.map(l => ({ q: l.q || "", poids: Number(l.poids) || 0, prix: Number(l.prix) || 0, taux: l.taux != null ? Number(l.taux) : cmdTaux(type, l.q), ref: Number(l.ref) > 0 ? Number(l.ref) : null }));
   } else {
-    lg = [{ q: it.qualite || "", poids: Number(it.qte) || 0, prix: Number(it.prix) || 0, taux: cmdTaux(type, it.qualite) }];
+    lg = [{ q: it.qualite || "", poids: Number(it.qte) || 0, prix: Number(it.prix) || 0, taux: cmdTaux(type, it.qualite), ref: (Number(it.prixKgRef) > 0 && it.qte > 0) ? Math.round(it.prixKgRef * it.qte / 10) / 100 : null }];
   }
+  // prix du cours de chaque ligne (base TTC particulier / HT pro) : enregistré à la préparation, sinon grille actuelle
+  lg.forEach(l => { if(!(l.ref > 0) && l.q && l.poids > 0){ const pts = cmdPoints(type, l.q); l.ref = pts.length ? cmdPrixDeQte(pts, l.poids) : null; } l.remise = (l.ref > 0 && l.prix < l.ref * 0.995) ? r2(l.ref - l.prix) : 0; });
   const t = cmdTotaux(type, lg);
   const date = (it.prepa && it.prepa.date) || todayISO();
   const num = "BL " + (it.numero ? it.numero : date.replace(/-/g, "").slice(2) + "-" + String(it.id || "").slice(-4).toUpperCase());
-  return { type, lg, t, date, num, poids: lg.reduce((s, l) => s + l.poids, 0) };
+  return { type, lg, t, date, num, poids: lg.reduce((s, l) => s + l.poids, 0), remise: r2(lg.reduce((s, l) => s + l.remise, 0)) };
 }
 
 async function blDessiner(it, opts){
@@ -3503,7 +3507,7 @@ async function blDessiner(it, opts){
   const F = (taille, style) => (style || "") + " " + taille + "px \"Playfair Display\", Georgia, serif";
   const T = taille => taille + "px \"Abril Fatface\", Georgia, serif";
   // hauteur : en-tête + client + lignes + totaux + pied
-  const H = 1700 + D.lg.length * 100 + (avecPrix ? (pro ? 170 : 110) : 0) + (opts.message ? 110 : 0);
+  const H = 1800 + D.lg.length * 140 + (avecPrix ? (pro ? 230 : 170) : 0) + (opts.message ? 110 : 0);
   c.width = W; c.height = H;
   x.fillStyle = BL_C.fond; x.fillRect(0, 0, W, H);
   // bandeau supérieur
@@ -3546,12 +3550,18 @@ async function blDessiner(it, opts){
     x.fillText(l.q || "Truffe noire", colQ, y);
     x.textAlign = "right"; x.font = F(30); x.fillText(fmtN(l.poids) + " g", colP, y);
     if(avecPrix){ x.fillText(l.poids > 0 ? fmtEur(mt * 1000 / l.poids) : "—", colK, y); x.font = F(30, "bold"); x.fillText(fmtEur(mt), colM, y); }
+    if(avecPrix && l.remise > 0 && l.poids > 0){
+      y += 38; x.textAlign = "left"; x.font = F(23, "italic"); x.fillStyle = BL_C.doux;
+      x.fillText("Prix du cours " + fmtEur(l.ref * 1000 / l.poids) + "/kg · remise −" + ((l.remise / l.ref) * 100).toFixed(1).replace(".", ",") + " %", colQ, y);
+      x.textAlign = "right"; x.fillStyle = "#1F5A33"; x.font = F(24, "bold"); x.fillText("−" + fmtEur(l.remise), colM, y);
+    }
     y += 28; x.strokeStyle = "#E6DED3"; x.lineWidth = 1.5; x.beginPath(); x.moveTo(M, y); x.lineTo(W - M, y); x.stroke(); y += 8;
   });
   y += 40;
   // totaux (pavé bordeaux)
   const rows = [["Poids total", fmtN(D.poids) + " g"]];
   if(avecPrix){
+    if(D.remise > 0) rows.push(["Remise accordée" + (pro ? " (HT)" : ""), "−" + fmtEur(D.remise)]);
     if(pro){ rows.push(["Total HT", fmtEur(D.t.ht)], ["TVA", fmtEur(D.t.tva)]); }
     rows.push([pro ? "Total TTC" : "Total à régler (TTC)", fmtEur(D.t.ttc)]);
   }
@@ -3590,6 +3600,7 @@ function blTexte(it, D, avecPrix){
   const pro = D.type === "Pro";
   const l = ["Bonjour,", "", "Voici le bon de livraison de votre commande Les Pilles (" + D.num + ") :"];
   D.lg.forEach((x, i) => l.push("• " + (x.q || "Truffe noire") + " : " + fmtN(x.poids) + " g" + (avecPrix ? " — " + fmtEur(pro ? D.t.lignes[i].ht : D.t.lignes[i].ttc) + (pro ? " HT" : "") : "")));
+  if(avecPrix && D.remise > 0) l.push("", "Remise accordée : −" + fmtEur(D.remise) + (pro ? " HT" : "") + " par rapport au prix du cours");
   if(avecPrix) l.push("", pro ? "Total : " + fmtEur(D.t.ht) + " HT, soit " + fmtEur(D.t.ttc) + " TTC" : "Total à régler : " + fmtEur(D.t.ttc) + " TTC");
   l.push("Livraison prévue le " + fmtDateJJMM(it.date || D.date) + ".", "", "Merci et belle dégustation !", "Les Pilles — les-pilles.fr");
   return l.join("\n");
