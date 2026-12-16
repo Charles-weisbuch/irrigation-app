@@ -110,7 +110,12 @@ function doPost(e) {
     if (data.mode === "vente") {
       return handleVente(data);
     }
-    return handleArrosage(data);
+    if (data.mode === "commande") return handleCommande(data);
+  if (data.mode === "commandeHonorer") return handleCommandeHonorer(data);
+  if (data.mode === "commandePrepa") return handleCommandePrepa(data);
+  if (data.mode === "commandeEncaisser") return handleCommandeEncaisser(data);
+  if (data.mode === "estimerPoids") return handleEstimerPoids(data);
+  return handleArrosage(data);
   } catch (err) {
     return jsonOutput({ ok: false, error: err.message });
   }
@@ -188,7 +193,9 @@ function doGet(e) {
     dernieresVentes: obtenirDernieresVentes,
     tableauVente: obtenirTableauVente,
     listesVente: obtenirListesVente,
+  commandes: cmdLister,
     grillesPrix: obtenirGrillesPrix,
+    bilanEau: obtenirBilanEauCache,
     urlFichier: function () { return { url: SpreadsheetApp.getActiveSpreadsheet().getUrl() }; }
   };
   if (actionsRecolte[action]) {
@@ -992,6 +999,7 @@ function handleRecolteVolume(data) {
   var col = grp[data.type], unite = info.units[col] || "g";
   var cellule = sheet.getRange(target, col);
   var avant = cellule.getValue();
+  if (String(cellule.getFontColor()).toLowerCase() === COULEUR_ESTIME) { avant = 0; cellule.setFontColor(null); cellule.clearNote(); } // vraie saisie : remplace l'estimation
   var ajout = unite === "kg" ? grammes / 1000 : grammes;
   var cumul = (typeof avant === "number" ? avant : 0) + ajout;
   cellule.setValue(unite === "kg" ? Math.round(cumul * 1000) / 1000 : Math.round(cumul));
@@ -1019,10 +1027,14 @@ function handleRecolteVolume(data) {
 function nombreOuNull(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
 
 // Lit tout le tableau et le met en forme pour l'appli (poids toujours en grammes).
-function lireTableauPoids(info) {
+function lireTableauPoids(info, avecEst) {
   var sheet = info.sheet;
   SpreadsheetApp.flush();
   var vals = lireBlocBorne(sheet, info.startRow, 1, info.dernierCol, NB_MAX_LIGNES);
+  // Cases estimées (police orange) : ignorées par défaut (Bilan, stock) ; incluses et signalées pour la consultation (avecEst).
+  var coul = vals.length ? sheet.getRange(info.startRow, 1, vals.length, info.dernierCol).getFontColors() : [], estPresent = false;
+  coul.forEach(function (rr) { if (rr.some(function (c) { return String(c).toLowerCase() === COULEUR_ESTIME; })) estPresent = true; });
+  var useSheet = !!avecEst || !estPresent, estSomme = { brut: 0, lave: 0, net: 0 };
   function enG(v, col) {
     var n = Number(v);
     if (!isFinite(n) || v === "" || v === null) return 0;
@@ -1033,18 +1045,21 @@ function lireTableauPoids(info) {
     PARCELLES_VOLUME.forEach(function (p) { if (p.key === g) label = p.label; });
     return { key: g, label: label };
   });
-  var rows = [], totaux = {}, somme = { brut: 0, lave: 0, net: 0 }, signature = 0;
+  var rows = [], totaux = {}, somme = { brut: 0, lave: 0, net: 0 }, signature = 0, sommePerte = 0, nbPerte = 0;
   parcelles.forEach(function (p) { totaux[p.key] = { brut: 0, lave: 0, net: 0, pLave: 0, pNet: 0 }; });
 
   for (var i = 0; i < vals.length; i++) {
     var d = vals[i][info.dateCol - 1];
     if (d === "" || d === null) break;
     var ligne = { date: d instanceof Date ? formatDateFR(d) : d, v: {}, totalBrut: 0, totalLave: 0, totalNet: 0 };
-    var calc = { brut: 0, lave: 0, net: 0 };
+    var calc = { brut: 0, lave: 0, net: 0 }, rowEst = { brut: false, lave: false, net: false };
     parcelles.forEach(function (p) {
       var grp = info.groups[p.key], o = { brut: 0, lave: 0, net: 0, commentaire: "" };
       TYPES_POIDS.forEach(function (t) {
         var g = grp[t] ? enG(vals[i][grp[t] - 1], grp[t]) : 0;
+        if (g > 0 && String(coul[i][grp[t] - 1]).toLowerCase() === COULEUR_ESTIME) {
+          if (!avecEst) { g = 0; rowEst[t] = true; } else { o.est = o.est || {}; o.est[t] = true; estSomme[t] += g; }
+        }
         o[t] = g;
         totaux[p.key][t] += g;
         calc[t] += g;
@@ -1057,20 +1072,21 @@ function lireTableauPoids(info) {
       if (o.brut || o.lave || o.net || o.commentaire) ligne.v[p.key] = o;
     });
     // total de la ligne : colonne « Total … » du Sheet (y compris un total tapé à la main), sinon somme
-    var tb = info.totals.brut ? nombreOuNull(vals[i][info.totals.brut - 1]) : null;
-    var tl = info.totals.lave ? nombreOuNull(vals[i][info.totals.lave - 1]) : null;
-    var tn = info.totals.net ? nombreOuNull(vals[i][info.totals.net - 1]) : null;
+    var tb = ((useSheet || !rowEst.brut) && info.totals.brut) ? nombreOuNull(vals[i][info.totals.brut - 1]) : null;
+    var tl = ((useSheet || !rowEst.lave) && info.totals.lave) ? nombreOuNull(vals[i][info.totals.lave - 1]) : null;
+    var tn = ((useSheet || !rowEst.net) && info.totals.net) ? nombreOuNull(vals[i][info.totals.net - 1]) : null;
     ligne.totalBrut = tb !== null ? tb : calc.brut;
     ligne.totalLave = tl !== null ? tl : calc.lave;
     ligne.totalNet = tn !== null ? tn : calc.net;
     ligne.perte = (ligne.totalLave > 0 && ligne.totalNet > 0) ? 1 - ligne.totalNet / ligne.totalLave : null;
     somme.brut += ligne.totalBrut; somme.lave += ligne.totalLave; somme.net += ligne.totalNet;
+    if (ligne.perte !== null) { sommePerte += ligne.perte; nbPerte++; }
     rows.push(ligne);
   }
 
   // Totaux / moyenne de la ligne du haut du Sheet (ce que l'utilisateur voit en haut des colonnes)
   var haut = { brut: null, lave: null, net: null, perte: null };
-  if (info.totalsRow) {
+  if (info.totalsRow && useSheet) {
     TYPES_POIDS.forEach(function (t) {
       if (info.totals[t]) haut[t] = nombreOuNull(sheet.getRange(info.totalsRow, info.totals[t]).getValue());
     });
@@ -1079,10 +1095,10 @@ function lireTableauPoids(info) {
   var totalBrut = haut.brut !== null ? haut.brut : somme.brut;
   var totalLave = haut.lave !== null ? haut.lave : somme.lave;
   var totalNet = haut.net !== null ? haut.net : somme.net;
-  var perte = haut.perte !== null ? haut.perte : ((totalLave > 0 && totalNet > 0) ? 1 - totalNet / totalLave : null);
+  var perte = haut.perte !== null ? haut.perte : (!useSheet ? (nbPerte ? sommePerte / nbPerte : null) : ((totalLave > 0 && totalNet > 0) ? 1 - totalNet / totalLave : null));
   return {
     unite: "g", parcelles: parcelles, rows: rows, totaux: totaux,
-    totalBrut: totalBrut, totalLave: totalLave, totalNet: totalNet, perte: perte, signature: signature
+    totalBrut: totalBrut, totalLave: totalLave, totalNet: totalNet, perte: perte, signature: signature, estG: estSomme
   };
 }
 
@@ -1099,7 +1115,7 @@ function obtenirDernieresPesees() {
 function obtenirTableauPoids() {
   var info = infosOngletVolume(false);
   if (!info) return { unite: "g", parcelles: [], rows: [], totaux: {}, totalBrut: 0, totalLave: 0, totalNet: 0, perte: null, signature: 0 };
-  var t = lireTableauPoids(info);
+  var t = lireTableauPoids(info, true);
   t.rows = t.rows.slice().reverse(); // la plus récente en premier
   return t;
 }
@@ -1156,7 +1172,8 @@ var QUALITES_VENTE = [
   { key: "morceaux", label: "Morceaux", re: /morceau/ },
   { key: "choix2", label: "2e choix", re: /\b2\s*(e|eme|nd|nde)?\s*choix|deuxieme/ },
   { key: "choix1", label: "1er choix", re: /\b1\s*(er|ere|ier)?\s*choix|premier/ },
-  { key: "extra", label: "Extra", re: /extra/ }
+  { key: "extra", label: "Extra", re: /extra/ },
+  { key: "brumale", label: "Brumale", re: /brumale/ }   // Tuber brumale (autre espèce, vendue à part)
 ];
 
 function cleQualiteTexte(t) {
@@ -2702,6 +2719,7 @@ function poidsLister() {
   var info = infosOngletVolume(false);
   if (!info) return [];
   var bloc = lireBlocBorne(info.sheet, info.startRow, 1, info.dernierCol, NB_MAX_LIGNES), lignes = [];
+  var coulL = bloc.length ? info.sheet.getRange(info.startRow, 1, bloc.length, info.dernierCol).getFontColors() : [];
   for (var i = 0; i < bloc.length; i++) {
     if (estVide(bloc[i][info.dateCol - 1])) break;
     lignes.push(i);
@@ -2715,7 +2733,7 @@ function poidsLister() {
       TYPES_POIDS.forEach(function (t) {
         if (!grp[t]) return;
         var g = poidsEnGrammes(info, grp[t], row[grp[t] - 1]);
-        if (g <= 0 || !(d instanceof Date)) return;
+        if (g <= 0 || !(d instanceof Date) || String(coulL[i2][grp[t] - 1]).toLowerCase() === COULEUR_ESTIME) return;
         var colCom = info.commentCols[pv.key] || info.commentCol;
         var com = colCom ? (row[colCom - 1] || "").toString() : "";
         items.push({
@@ -3138,6 +3156,53 @@ function analyseRecolte(eau) {
       });
     });
     res.recolte = recolteTotal;
+    // Perte moyenne « récolté → vendable » : uniquement les dates/parcelles où le net est saisi,
+    // comparé au plus grand de brut / lavé de la même date (pondérée par les poids).
+    var sBase = 0, sNet = 0;
+    t.rows.forEach(function (r) {
+      Object.keys(r.v).forEach(function (k) {
+        var o = r.v[k], base = Math.max(o.brut || 0, o.lave || 0);
+        if (o.net > 0 && base > 0) { sBase += base; sNet += o.net; }
+      });
+    });
+    res.perteMoy = sBase > 0 ? 1 - sNet / sBase : null;
+    res.baseComparee = sBase; res.netCompare = sNet;
+    // Pertes par étape, sur les dates/parcelles où les deux poids sont saisis :
+    //   brut → lavé non trié   et   lavé non trié → net vendable
+    var bBL = 0, lBL = 0, lLN = 0, nLN = 0, nBL = 0, nLNn = 0;
+    t.rows.forEach(function (r) {
+      Object.keys(r.v).forEach(function (k) {
+        var o = r.v[k];
+        if (o.brut > 0 && o.lave > 0) { bBL += o.brut; lBL += o.lave; nBL++; }
+        if (o.lave > 0 && o.net > 0) { lLN += o.lave; nLN += o.net; nLNn++; }
+      });
+    });
+    res.perteBrutLave = bBL > 0 ? 1 - lBL / bBL : null;
+    res.perteLaveNet = lLN > 0 ? 1 - nLN / lLN : null;
+    res.etapes = { brutLave: { brut: bBL, lave: lBL, n: nBL }, laveNet: { lave: lLN, net: nLN, n: nLNn } };
+    // Perte globale brut → net vendable (dates/parcelles où brut ET net sont saisis)
+    var bBN = 0, nBN = 0, nBNn = 0;
+    t.rows.forEach(function (r) {
+      Object.keys(r.v).forEach(function (k) {
+        var o = r.v[k];
+        if (o.brut > 0 && o.net > 0) { bBN += o.brut; nBN += o.net; nBNn++; }
+      });
+    });
+    res.perteBrutNet = bBN > 0 ? 1 - nBN / bBN : null;
+    res.etapes.brutNet = { brut: bBN, net: nBN, n: nBNn };
+    // Lots de net vendable par date de récolte (règle de péremption)
+    res.lots = [];
+    t.rows.forEach(function (r) { if (r.totalNet > 0) res.lots.push({ date: String(r.date), net: r.totalNet }); });
+    // Brut récolté pas encore préparé : dates/parcelles où aucun net vendable n'est encore saisi,
+    // uniquement sur les JOURS_BRUT_ATTENTE derniers jours (les données plus anciennes sont incomplètes)
+    res.jAttente = JOURS_BRUT_ATTENTE;
+    res.attente = 0;
+    var aujA = parseDateOnly(isoDate(new Date()));
+    t.rows.forEach(function (r) {
+      var ma = String(r.date).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (!ma || Math.round((aujA - new Date(+ma[3], +ma[2] - 1, +ma[1], 12, 0, 0)) / 86400000) > JOURS_BRUT_ATTENTE) return;
+      Object.keys(r.v).forEach(function (k) { var o = r.v[k]; if (!(o.net > 0)) res.attente += Math.max(o.brut || 0, o.lave || 0); });
+    });
     t.parcelles.forEach(function (p) {
       var tt = t.totaux[p.key], base = recolteCle[p.key] || 0;
       var ha = surfCle[p.key] || 0;
@@ -3169,13 +3234,14 @@ function analyseVentes() {
     if (h.total) out.qualites.push({ label: q.label, g: h.total, prix: h.moyenne });
   });
   t.rows.forEach(function (r) {
-    var c = r.client || "(sans nom)";
-    if (!cl[c]) cl[c] = { client: c, euros: 0, g: 0, ventes: 0 };
+    var nom = r.client || "(sans nom)", c = normTxt(nom).replace(/\s+/g, " ");   // « Sébastien  Diara » = « sebastien diara »
+    if (!cl[c]) cl[c] = { client: nom, euros: 0, g: 0, ventes: 0 };
     cl[c].euros += r.euros; cl[c].g += r.g; cl[c].ventes++;
   });
   out.clients = Object.keys(cl).map(function (k) { cl[k].euros = Math.round(cl[k].euros * 100) / 100; return cl[k]; })
     .sort(function (a, b) { return b.euros - a.euros; });
   out.nbVentes = t.rows.length;
+  out.lignes = t.rows.map(function (r) { return { date: String(r.date), g: r.g }; });
   return out;
 }
 
@@ -3194,14 +3260,138 @@ function obtenirAnalyseCache() {
   return d;
 }
 
+// Péremption : les truffes ne se gardent pas plus de 10 j ; ce qui reste invendu plus de 8 j après la récolte = perte.
+// Les ventes sont prélevées sur les lots (dates de net vendable) les plus anciens d'abord (FIFO).
+var JOURS_PEREMPTION = 8;
+var JOURS_BRUT_ATTENTE = 8;   // brut « pas encore préparé » : seulement les 8 derniers jours
+function calculerPeremption(lots, ventes) {
+  var auj = parseDateOnly(isoDate(new Date())), L = [], V = [];
+  function dt(x) { var m = String(x).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? new Date(+m[3], +m[2] - 1, +m[1], 12, 0, 0) : null; }
+  (lots || []).forEach(function (l) { var d = dt(l.date); if (d) L.push({ d: d, reste: l.net }); });
+  (ventes || []).forEach(function (v) { var d = dt(v.date); if (d && v.g > 0) V.push({ d: d, g: v.g }); });
+  L.sort(function (a, b) { return a.d - b.d; });
+  V.sort(function (a, b) { return a.d - b.d; });
+  // Chaque vente est prélevée sur les lots encore frais le jour de la vente (8 j ou moins), les plus anciens d'abord.
+  // Un lot plus vieux que 8 j le jour d'une vente ne peut plus être vendu : il est perdu.
+  V.forEach(function (v) {
+    var besoin = v.g;
+    L.forEach(function (l) {
+      if (besoin <= 0 || l.reste <= 0 || l.d > v.d) return;
+      if (Math.round((v.d - l.d) / 86400000) > JOURS_PEREMPTION) return;
+      var pris = Math.min(besoin, l.reste); l.reste -= pris; besoin -= pris;
+    });
+  });
+  var frais = 0, perte = 0;
+  L.forEach(function (l) {
+    if (Math.round((auj - l.d) / 86400000) > JOURS_PEREMPTION) perte += l.reste; else frais += l.reste;
+  });
+  return { frais: frais, perte: perte };
+}
+
 function obtenirAnalyse() {
   var eau = analyseEau(), rec = analyseRecolte(eau), ven = analyseVentes(), h = analyseHeures();
-  var stock = rec.net - ven.g;
+  var stock = rec.net - ven.g, per = calculerPeremption(rec.lots, ven.lignes);
   return {
     maj: Utilities.formatDate(new Date(), fuseauClasseur(), "dd/MM/yyyy HH:mm"),
-    stock: { net: rec.net, vendu: ven.g, stock: stock, brut: rec.brut, lave: rec.lave, perte: rec.perte, negatif: stock < 0 },
+    stock: { net: rec.net, vendu: ven.g, stock: stock, frais: per.frais, perteG: per.perte, jPerte: JOURS_PEREMPTION, brut: rec.brut, lave: rec.lave, perte: rec.perteMoy != null ? rec.perteMoy : rec.perte, negatif: stock < 0 },
     eau: eau, recolte: rec, ventes: ven, heures: h
   };
+}
+
+
+/* ================================================================
+   PLUIE AUTOMATIQUE — Météociel, station Tallard (05)
+   Lit le tableau mensuel « Précipitations 24h », et saisit chaque jour de pluie
+   manquant sur tous les blocs (même logique que la saisie « Pluie » de l'appli).
+   - Ne touche jamais à un jour déjà saisi (à la main ou par l'appli).
+   - Ignore aujourd'hui (journée incomplète) et les jours sous le seuil.
+   - Installation : exécuter une fois installerImportPluieAuto() (passage chaque matin vers 8 h).
+   - Essai sans rien écrire : exécuter testerImportPluieMeteociel() et lire le journal d'exécution.
+   ================================================================ */
+var METEOCIEL_CODE = "5170001";
+var SEUIL_PLUIE_MM = 1;   // 1 mm : les traces en dessous ne sont pas saisies (avant : 5 mm)
+
+// Extrait [{jour, mm}] du HTML d'un mois (tolérant : on lit le texte de chaque ligne du tableau).
+function parserPluieMeteociel(html) {
+  var out = [];
+  String(html).split(/<\/tr>/i).forEach(function (tr) {
+    var t = tr.replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/\s+/g, " ").trim();
+    var m = t.match(/^[A-Za-zÀ-ÿ]+\.?\s+(\d{1,2})\s.*?(-?\d+(?:[.,]\d+)?)\s*mm/);
+    if (m) out.push({ jour: parseInt(m[1], 10), mm: parseFloat(m[2].replace(",", ".")) });
+  });
+  return out;
+}
+
+// essai = true : lecture seule (les températures ne sont pas enregistrées non plus).
+function pluieMeteocielMois(annee, mois, essai) {
+  var url = "https://www.meteociel.fr/climatologie/obs_villes.php?code=" + METEOCIEL_CODE + "&mois=" + mois + "&annee=" + annee;
+  var rep = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { "User-Agent": "Mozilla/5.0 (compatible; LesPilles/1.0)" } });
+  if (rep.getResponseCode() !== 200) throw new Error("Météociel HTTP " + rep.getResponseCode());
+  var html = rep.getContentText("ISO-8859-1");
+  // Même page, même passage : les températures du mois vont dans l'onglet « Météo » (BilanEau.gs).
+  // Une erreur ici n'empêche jamais l'import de la pluie.
+  if (!essai) {
+    try { if (typeof beEnregistrerTemperatures === "function") Logger.log(beEnregistrerTemperatures(annee, mois, html)); }
+    catch (eT) { Logger.log("Températures " + mois + "/" + annee + " non enregistrées : " + eT.message); }
+  }
+  return parserPluieMeteociel(html);
+}
+
+// Jours (ISO) déjà présents dans la colonne pluie du premier bloc.
+function joursPluieDejaSaisis() {
+  var set = {}, blocs = blocsIrrigation();
+  if (!blocs.length) return set;
+  lignesBloc(blocs[0]).forEach(function (l) {
+    if (l.v[0] instanceof Date && typeof l.v[9] === "number") set[isoDate(l.v[0])] = true;
+  });
+  return set;
+}
+
+function importerPluieMeteociel(essai) {
+  var tz = fuseauClasseur(), now = new Date();
+  var auj = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+  var mois = [{ a: +Utilities.formatDate(now, tz, "yyyy"), m: +Utilities.formatDate(now, tz, "M") }];
+  if (+Utilities.formatDate(now, tz, "d") <= 15) {  // 15 premiers jours du mois : on revérifie aussi le mois précédent
+    var p = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+    mois.unshift({ a: +Utilities.formatDate(p, tz, "yyyy"), m: +Utilities.formatDate(p, tz, "M") });
+  }
+  var log = [];
+  var lignes = [];
+  mois.forEach(function (M) {
+    pluieMeteocielMois(M.a, M.m, essai).forEach(function (r) {
+      var iso = M.a + "-" + ("0" + M.m).slice(-2) + "-" + ("0" + r.jour).slice(-2);
+      lignes.push({ iso: iso, mm: r.mm });
+    });
+  });
+  if (!lignes.length) throw new Error("Aucune ligne de pluie lue sur Météociel (page changée ou bloquée ?).");
+
+  var fait = function () {
+    var deja = joursPluieDejaSaisis();
+    lignes.forEach(function (r) {
+      if (r.iso >= auj) return;                       // aujourd'hui / futur : pas encore fiable
+      if (!(r.mm >= SEUIL_PLUIE_MM)) return;
+      if (deja[r.iso]) { log.push(r.iso + " : déjà saisi, ignoré"); return; }
+      log.push(r.iso + " : " + r.mm + " mm" + (essai ? " (essai, non écrit)" : " → saisi"));
+      if (!essai) {
+        ecrirePluie(parseDateOnly(r.iso), r.mm);
+        journaliser("Import auto", "Pluie", "", { date: r.iso, mm: r.mm }, "Météociel Tallard");
+      }
+    });
+  };
+  if (essai) fait(); else avecVerrou(fait);
+  log.unshift(lignes.length + " jours lus sur Météociel");
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+function testerImportPluieMeteociel() { return importerPluieMeteociel(true); }
+
+function installerImportPluieAuto() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === "importerPluieMeteociel") ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger("importerPluieMeteociel").timeBased().everyDays(1).atHour(8).create();
+  Logger.log("Passage automatique installé : chaque jour vers 8 h.");
 }
 
 
@@ -3238,4 +3428,421 @@ function lireGrillePrix(ss, nom) {
 function obtenirGrillesPrix() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   return { ok: true, btc: lireGrillePrix(ss, "Prix BTC"), btb: lireGrillePrix(ss, "Prix BTB"), pdb: lireGrillePrix(ss, "Prix Pourdebon BTC"), pdbb: lireGrillePrix(ss, "Prix Pourdebon BTB") };
+}
+
+/* ============================================================
+   📞 COMMANDES — onglet « Commandes » (une ligne = une commande)
+   Saisie dans l'appli (Vente > Saisie commande). La liste de l'appli montre les commandes non honorées,
+   triées par date souhaitée ; cocher « Honorée » (appli ou Sheet) la fait disparaître de la liste.
+   ============================================================ */
+var CMD_SHEET = "Commandes";
+var CMD_ENTETES = ["Saisie le", "Origine", "Client", "Type", "Adresse", "Téléphone", "Mail", "Qualité",
+  "Quantité (g)", "Prix total (€)", "Base du prix", "Quantité calculée", "Prix calculé", "Date souhaitée",
+  "Honorée", "Honorée le", "ID", "Préparation (JSON)", "N° facture", "Note", "Encaissée", "Encaissée le", "Vente auto (JSON)", "Lignes commandées (JSON)"];
+var CMD_COL = { saisie: 1, origine: 2, client: 3, type: 4, adresse: 5, tel: 6, mail: 7, qualite: 8, qte: 9,
+  prix: 10, base: 11, qteCalc: 12, prixCalc: 13, date: 14, honoree: 15, honoreeLe: 16, id: 17, prepa: 18, numero: 19, note: 20,
+  encaissee: 21, encaisseeLe: 22, vente: 23, lignes: 24 };
+
+function cmdOnglet(creer) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(CMD_SHEET);
+  if (sh) { cmdAssurerColonnes(sh); return sh; }
+  if (!creer) return sh;
+  var vente = ss.getSheetByName(VENTE_SHEET);
+  sh = vente ? ss.insertSheet(CMD_SHEET, vente.getIndex()) : ss.insertSheet(CMD_SHEET);
+  sh.getRange(1, 1, 1, CMD_ENTETES.length).setValues([CMD_ENTETES]).setFontWeight("bold").setBackground("#F4CCCC");
+  try { sh.setFrozenRows(1); } catch (e0) {}
+  sh.getRange("B:H").setNumberFormat("@");
+  sh.getRange("K:M").setNumberFormat("@");
+  sh.getRange("Q:T").setNumberFormat("@");
+  sh.getRange("A:A").setNumberFormat("dd/mm/yyyy hh:mm");
+  sh.getRange("N:N").setNumberFormat(FORMAT_DATE);
+  sh.getRange("P:P").setNumberFormat("dd/mm/yyyy hh:mm");
+  try { sh.setColumnWidth(3, 170); sh.setColumnWidth(5, 220); sh.setColumnWidth(7, 190); sh.setColumnWidth(14, 110); } catch (e1) {}
+  return sh;
+}
+
+function cmdTexte(v, max) {
+  return String(v === null || v === undefined ? "" : v).replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cmdValider(d) {
+  var c = {};
+  c.id = cmdTexte(d.id, 40);
+  c.client = cmdTexte(d.client, 120);
+  c.type = d.type === "Pro" ? "Pro" : (d.type === "Particulier" ? "Particulier" : "");
+  c.date = cmdTexte(d.date, 10);
+  c.origine = cmdTexte(d.origine, 100);
+  c.adresse = cmdTexte(d.adresse, 250);
+  c.tel = cmdTexte(d.tel, 40);
+  c.mail = cmdTexte(d.mail, 120);
+  c.qualite = cmdTexte(d.qualite, 60);
+  c.note = cmdTexte(d.note, 500);
+  var q = Number(d.qte), p = Number(d.prix);
+  c.qte = (isFinite(q) && q > 0) ? Math.round(q) : null;
+  c.prix = (isFinite(p) && p > 0) ? Math.round(p * 100) / 100 : null;
+  c.base = d.base === "HT" ? "HT" : "TTC";
+  c.qteCalc = d.qteCalc === true && c.qte !== null;
+  c.prixCalc = d.prixCalc === true && c.prix !== null;
+  // détail multi-qualités saisi à la commande (même format que la préparation)
+  c.lignes = [];
+  (Array.isArray(d.lignes) ? d.lignes.slice(0, 40) : []).forEach(function (l) {
+    l = l || {}; var pw = Number(l.poids), px = Number(l.prix), t = Number(l.taux), rf = Number(l.ref);
+    if (!(isFinite(pw) && pw > 0)) return;
+    c.lignes.push({ q: cmdTexte(l.q, 60), poids: Math.round(pw), prix: (isFinite(px) && px >= 0) ? Math.round(px * 100) / 100 : 0, calc: l.calc === true,
+      taux: (isFinite(t) && t >= 0 && t < 0.3) ? t : 0.055, ref: (isFinite(rf) && rf > 0) ? Math.round(rf * 100) / 100 : null });
+  });
+  if (!c.id) c.error = "Identifiant de commande manquant.";
+  else if (!c.client) c.error = "Le nom du client est obligatoire.";
+  else if (!c.type) c.error = "Précise professionnel ou particulier.";
+  else if (!dateIsoValide(c.date)) c.error = "La date de livraison souhaitée est obligatoire.";
+  else if (c.qte === null && c.prix === null) c.error = "Renseigne la quantité ou le prix.";
+  return c;
+}
+
+function cmdTrouverLigne(sh, id) {
+  var last = sh.getLastRow();
+  if (last < 2) return 0;
+  var v = sh.getRange(2, CMD_COL.id, last - 1, 1).getValues();
+  for (var i = 0; i < v.length; i++) if (String(v[i][0]) === String(id)) return i + 2;
+  return 0;
+}
+
+function handleCommande(data) {
+  return avecVerrou(function () {
+    var c = cmdValider(data);
+    if (c.error) return jsonOutput({ ok: false, error: c.error });
+    var sh = cmdOnglet(true);
+    if (cmdTrouverLigne(sh, c.id)) return jsonOutput({ ok: true, message: "déjà enregistrée" });
+    var row = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(row, 1, 1, CMD_ENTETES.length).setValues([[
+      new Date(), c.origine, c.client, c.type, c.adresse, c.tel, c.mail, c.qualite,
+      c.qte === null ? "" : c.qte, c.prix === null ? "" : c.prix, c.prix === null ? "" : c.base,
+      c.qteCalc ? "calculée" : "", c.prixCalc ? "calculé" : "", parseDateOnly(c.date), false, "", c.id, "", "", c.note, false, "", "",
+      c.lignes.length ? JSON.stringify(c.lignes) : ""
+    ]]);
+    sh.getRange(row, CMD_COL.saisie).setNumberFormat("dd/mm/yyyy hh:mm");
+    sh.getRange(row, CMD_COL.date).setNumberFormat(FORMAT_DATE);
+    sh.getRange(row, CMD_COL.honoreeLe).setNumberFormat("dd/mm/yyyy hh:mm");
+    try { sh.getRange(row, CMD_COL.honoree).insertCheckboxes(); sh.getRange(row, CMD_COL.encaissee).insertCheckboxes(); } catch (e2) {}
+    try {
+      var info = infosOngletVente(true);
+      if (info && !info.error) { info = assurerColonnesClient(info); if (info && !info.error) ajouterClientSiNouveau(info, c.client); }
+    } catch (e3) {}
+    return jsonOutput({ ok: true });
+  });
+}
+
+function handleCommandeHonorer(data) {
+  return avecVerrou(function () {
+    var id = cmdTexte(data.id, 40), sh = cmdOnglet(false);
+    if (!id || !sh) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var row = cmdTrouverLigne(sh, id);
+    if (!row) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var oui = data.honoree !== false;
+    try { sh.getRange(row, CMD_COL.honoree).insertCheckboxes(); } catch (e0) {}
+    sh.getRange(row, CMD_COL.honoree).setValue(oui);
+    sh.getRange(row, CMD_COL.honoreeLe).setValue(oui ? new Date() : "").setNumberFormat("dd/mm/yyyy hh:mm");
+    var avert = cmdSyncVente(sh, row);
+    return jsonOutput({ ok: true, vente: avert });
+  });
+}
+
+/* ---------- Vente automatique depuis les commandes ----------
+   Une commande cochée « Livrée » écrit sa vente dans l'onglet Vente (date de livraison, client, prix/kg HT et poids
+   par qualité, d'après la préparation ou à défaut la commande). Ce qui a été écrit est mémorisé dans la colonne
+   « Vente auto (JSON) » : si la préparation change, la vente est corrigée ; si « Livrée » est décochée, elle est retirée. */
+function cmdLignesVente(prepa, type) {
+  var g = {}, ordre = [];
+  (prepa.lignes || []).forEach(function (l) {
+    var k = cleQualiteTexte(normTxt(String(l.q || "").replace(/\(.*?\)/g, " ")));
+    var w = Number(l.poids) || 0, px = Number(l.prix) || 0, t = Number(l.taux);
+    if (!k || w <= 0 || px <= 0) return;
+    if (!isFinite(t) || t < 0 || t > 0.3) t = 0.055;
+    var ht = type === "Pro" ? px : px / (1 + t);
+    if (!g[k]) { g[k] = { w: 0, e: 0 }; ordre.push(k); }
+    g[k].w += w; g[k].e += ht;
+  });
+  return ordre.map(function (k) {
+    var lab = QUALITES_VENTE.filter(function (q) { return q.key === k; })[0].label;
+    return { qualite: lab, poids: Math.round(g[k].w), prix: Math.round(g[k].e * 1000 / g[k].w * 100) / 100 };
+  });
+}
+
+function venteRetirer(v) {
+  var info = infosOngletVente(false);
+  if (!info || info.error || !v || !v.lignes || !v.lignes.length) return;
+  info = assurerColonnesClient(info);
+  var sheet = info.sheet, tz = info.tz, start = info.startRow;
+  var bloc = lireBlocBorne(sheet, start, 1, info.dernierCol, NB_MAX_LIGNES), target = -1;
+  for (var i = 0; i < bloc.length; i++) {
+    var d = bloc[i][0];
+    if (d === "" || d === null) break;
+    if (d instanceof Date && jourStr(d, tz) === v.date && normTxt(bloc[i][info.clientCol - 1]) === normTxt(v.client)) { target = start + i; break; }
+  }
+  if (target === -1) return;
+  v.lignes.forEach(function (l) {
+    var k = cleQualiteLabel(l.qualite); if (!k || !info.cols[k]) return;
+    var cp = sheet.getRange(target, info.cols[k].prix), cw = sheet.getRange(target, info.cols[k].poids);
+    var oP = Number(cp.getValue()) || 0, oW = Number(cw.getValue()) || 0, nW = oW - Number(l.poids);
+    if (nW <= 0.5) { cp.clearContent(); cw.clearContent(); }
+    else { cp.setValue(Math.round(Math.max(0, (oP * oW - Number(l.prix) * Number(l.poids)) / nW) * 100) / 100); cw.setValue(Math.round(nW)); }
+  });
+  // ligne devenue vide : on la supprime du tableau (sans toucher aux colonnes à droite, ex. Liste clients)
+  var vide = QUALITES_VENTE.every(function (q) { var c = info.cols[q.key]; return !(Number(sheet.getRange(target, c.poids).getValue()) > 0); });
+  if (vide) {
+    var der = Math.max(info.clientCol || 0, info.colEuros || 0, info.colMoy || 0, info.colG || 0);
+    if (info.listCol && info.listCol <= der) der = info.listCol - 1;
+    sheet.getRange(target, 1, 1, der).deleteCells(SpreadsheetApp.Dimension.ROWS);
+  }
+  assurerTotauxVente(info);
+}
+
+function cmdSyncVente(sh, row, depuisPrepa) {
+  try {
+    var r = sh.getRange(row, 1, 1, CMD_ENTETES.length).getValues()[0];
+    var hon = cmdEstHonoree(r[CMD_COL.honoree - 1]), type = String(r[CMD_COL.type - 1] || ""), client = String(r[CMD_COL.client - 1] || "").trim();
+    var prepa = cmdPrepa(r[CMD_COL.prepa - 1]);
+    if (!prepa) { var lj = cmdLignesJson(r[CMD_COL.lignes - 1]); if (lj && lj.length) prepa = { lignes: lj }; }
+    if (!prepa) {
+      var q = String(r[CMD_COL.qualite - 1] || ""), qte = Number(r[CMD_COL.qte - 1]), px = Number(r[CMD_COL.prix - 1]);
+      prepa = (q && qte > 0 && px > 0) ? { lignes: [{ q: q, poids: qte, prix: px, taux: 0.055 }] } : null;
+    }
+    var ancien = null;
+    try { ancien = r[CMD_COL.vente - 1] ? JSON.parse(String(r[CMD_COL.vente - 1])) : null; } catch (e0) { ancien = null; }
+    // commande livrée avant la mise en place de la vente auto (vente saisie à la main) : on n'y touche pas
+    if (depuisPrepa && hon && !ancien) return "";
+    var lignes = (hon && prepa) ? cmdLignesVente(prepa, type) : [];
+    var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+    var date = (ancien && ancien.date) ? ancien.date : Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+    if (ancien && hon && JSON.stringify(ancien.lignes) === JSON.stringify(lignes) && normTxt(ancien.client) === normTxt(client)) return "inchangée";
+    if (ancien) venteRetirer(ancien);
+    if (lignes.length) {
+      handleVente({ date: date, client: client, lignes: lignes });
+      sh.getRange(row, CMD_COL.vente).setValue(JSON.stringify({ date: date, client: client, lignes: lignes }));
+      return ancien ? "corrigée" : "enregistrée";
+    }
+    sh.getRange(row, CMD_COL.vente).setValue("");
+    return ancien ? "retirée" : (hon ? "aucune (qualité, poids ou prix manquant)" : "");
+  } catch (err) {
+    try { journaliser("erreur", "vente auto", null, null, String(err)); } catch (e1) {}
+    return "erreur : " + err.message;
+  }
+}
+
+// Encaissement d'une commande (case « Encaissée » + date), indépendant de la livraison
+function handleCommandeEncaisser(data) {
+  return avecVerrou(function () {
+    var id = cmdTexte(data.id, 40), sh = cmdOnglet(false);
+    if (!id || !sh) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var row = cmdTrouverLigne(sh, id);
+    if (!row) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var oui = data.encaissee !== false;
+    try { sh.getRange(row, CMD_COL.encaissee).insertCheckboxes(); } catch (e0) {}
+    sh.getRange(row, CMD_COL.encaissee).setValue(oui);
+    sh.getRange(row, CMD_COL.encaisseeLe).setValue(oui ? new Date() : "").setNumberFormat("dd/mm/yyyy hh:mm");
+    return jsonOutput({ ok: true });
+  });
+}
+
+function cmdEstHonoree(v) {
+  return v === true || /^(oui|vrai|true|x|1)$/i.test(String(v).trim());
+}
+
+function cmdLister() {
+  var sh = cmdOnglet(false);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, items: [], contacts: [], honorees: 0 };
+  var v = sh.getRange(2, 1, sh.getLastRow() - 1, CMD_ENTETES.length).getValues();
+  var items = [], contacts = {}, ordre = [], honorees = 0;
+  for (var i = 0; i < v.length; i++) {
+    var r = v[i], client = String(r[CMD_COL.client - 1] || "").trim();
+    if (!client) continue;
+    var type = String(r[CMD_COL.type - 1] || "").trim(), adresse = String(r[CMD_COL.adresse - 1] || "").trim(),
+        tel = String(r[CMD_COL.tel - 1] || "").trim(), mail = String(r[CMD_COL.mail - 1] || "").trim();
+    var k = normTxt(client);
+    if (!contacts[k]) { contacts[k] = { client: client, type: "", adresse: "", tel: "", mail: "" }; ordre.push(k); }
+    var ct = contacts[k];
+    ct.client = client;
+    if (type) ct.type = type; if (adresse) ct.adresse = adresse; if (tel) ct.tel = tel; if (mail) ct.mail = mail;
+    var hon = cmdEstHonoree(r[CMD_COL.honoree - 1]);
+    if (hon) honorees++;
+    items.push({
+      id: String(r[CMD_COL.id - 1] || ""), saisie: datePourChamp(r[CMD_COL.saisie - 1]),
+      origine: String(r[CMD_COL.origine - 1] || "").trim(), client: client, type: type, adresse: adresse, tel: tel, mail: mail,
+      qualite: String(r[CMD_COL.qualite - 1] || "").trim(),
+      qte: nombreOuNull(r[CMD_COL.qte - 1]), prix: nombreOuNull(r[CMD_COL.prix - 1]), base: String(r[CMD_COL.base - 1] || "").trim(),
+      qteCalc: String(r[CMD_COL.qteCalc - 1] || "").trim() !== "", prixCalc: String(r[CMD_COL.prixCalc - 1] || "").trim() !== "",
+      date: datePourChamp(r[CMD_COL.date - 1]),
+      honoree: hon, honoreeLe: datePourChamp(r[CMD_COL.honoreeLe - 1]),
+      encaissee: cmdEstHonoree(r[CMD_COL.encaissee - 1]), encaisseeLe: datePourChamp(r[CMD_COL.encaisseeLe - 1]),
+      numero: String(r[CMD_COL.numero - 1] || "").trim(), note: String(r[CMD_COL.note - 1] || "").trim(),
+      prepa: cmdPrepa(r[CMD_COL.prepa - 1]), lignes: cmdLignesJson(r[CMD_COL.lignes - 1])
+    });
+  }
+  items.sort(function (a, b) {
+    if (!a.date !== !b.date) return a.date ? -1 : 1;
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return a.saisie < b.saisie ? -1 : (a.saisie > b.saisie ? 1 : 0);
+  });
+  return { ok: true, items: items, contacts: ordre.map(function (k) { return contacts[k]; }), honorees: honorees };
+}
+
+function cmdAssurerColonnes(sh) {
+  var n = CMD_ENTETES.length;
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+  var h = sh.getRange(1, CMD_COL.prepa, 1, n - CMD_COL.prepa + 1).getValues()[0], chg = false;
+  for (var i = 0; i < h.length; i++) if (!h[i]) { h[i] = CMD_ENTETES[CMD_COL.prepa - 1 + i]; chg = true; }
+  if (chg) {
+    sh.getRange("R:T").setNumberFormat("@");
+    sh.getRange("V:V").setNumberFormat("dd/mm/yyyy hh:mm");
+    sh.getRange("W:X").setNumberFormat("@");
+    sh.getRange(1, CMD_COL.prepa, 1, h.length).setValues([h]).setFontWeight("bold");
+  }
+}
+
+function cmdLignesJson(v) {
+  if (!v) return null;
+  try { var o = JSON.parse(String(v)); return Array.isArray(o) ? o : null; } catch (e) { return null; }
+}
+
+function cmdPrepa(v) {
+  if (!v) return null;
+  try { var o = JSON.parse(String(v)); return (o && o.lignes) ? o : null; } catch (e) { return null; }
+}
+
+// Préparation d'une commande : composition réelle (qualité, poids, prix par ligne) + n° de facture saisi à la main
+function handleCommandePrepa(data) {
+  return avecVerrou(function () {
+    var id = cmdTexte(data.id, 40), sh = cmdOnglet(false);
+    if (!id || !sh) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var row = cmdTrouverLigne(sh, id);
+    if (!row) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var src = Array.isArray(data.lignes) ? data.lignes.slice(0, 40) : [], lignes = [];
+    for (var i = 0; i < src.length; i++) {
+      var l = src[i] || {}, p = Number(l.poids), px = Number(l.prix), t = Number(l.taux);
+      if (!(isFinite(p) && p > 0)) continue;
+      lignes.push({ q: cmdTexte(l.q, 60), poids: Math.round(p), prix: (isFinite(px) && px >= 0) ? Math.round(px * 100) / 100 : 0,
+        calc: l.calc === true, taux: (isFinite(t) && t >= 0 && t < 0.3) ? t : 0.055,
+        ref: (isFinite(Number(l.ref)) && Number(l.ref) > 0) ? Math.round(Number(l.ref) * 100) / 100 : null });
+    }
+    if (!lignes.length) return jsonOutput({ ok: false, error: "Ajoute au moins une ligne avec un poids." });
+    var prepa = { lignes: lignes, base: data.base === "HT" ? "HT" : "TTC", date: cmdTexte(data.date, 10), notes: cmdTexte(data.notes, 300),
+      maj: cmdTexte(data.maj, 40) };
+    sh.getRange(row, CMD_COL.prepa).setValue(JSON.stringify(prepa));
+    sh.getRange(row, CMD_COL.numero).setValue(cmdTexte(data.numero, 40));
+    var avert = cmdSyncVente(sh, row, true);
+    return jsonOutput({ ok: true, vente: avert });
+  });
+}
+
+/* ---------- Estimations des poids manquants (Récolte volume) ----------
+   Une case vide d'une ligne (date + parcelle) qui a déjà au moins un autre poids réel est remplie d'après les
+   ratios moyens de la saison (lavé/brut et net/lavé, pondérés par les poids, pesées complètes et cohérentes
+   seulement). Les cases estimées sont en police ORANGE avec une note ; le Bilan et le stock les ignorent
+   (voir lireTableauPoids) ; une vraie saisie sur la case la remplace et remet la couleur normale. */
+var COULEUR_ESTIME = "#e69138";
+
+function groupesPoidsVolume(info, bloc, coul, nb) {
+  var gs = [];
+  for (var i = 0; i < nb; i++) {
+    info.ordre.forEach(function (key) {
+      var grp = info.groups[key]; if (!grp) return;
+      var g = { i: i, key: key, v: { brut: 0, lave: 0, net: 0 }, cell: {} };
+      TYPES_POIDS.forEach(function (t) {
+        var col = grp[t]; if (!col) return;
+        var raw = bloc[i][col - 1], est = String(coul[i][col - 1]).toLowerCase() === COULEUR_ESTIME;
+        g.cell[t] = { col: col, vide: estVide(raw), est: est };
+        var p = poidsEnGrammes(info, col, raw);
+        if (p > 0 && !est) g.v[t] = p;
+      });
+      gs.push(g);
+    });
+  }
+  return gs;
+}
+function groupeCoherent(v) {
+  if (v.brut && v.lave && v.lave > v.brut) return false;
+  if (v.lave && v.net && v.net > v.lave) return false;
+  if (v.brut && v.net && v.net > v.brut) return false;
+  return true;
+}
+
+function estimerPoidsManquants(retirer) {
+  var info = infosOngletVolume(false);
+  if (!info) return { ok: false, error: "Onglet « Récolte volume » introuvable." };
+  var sheet = info.sheet;
+  var bloc = lireBlocBorne(sheet, info.startRow, 1, info.dernierCol, NB_MAX_LIGNES), nb = 0;
+  while (nb < bloc.length && !estVide(bloc[nb][info.dateCol - 1])) nb++;
+  if (!nb) return { ok: true, ecrits: 0 };
+  var coul = sheet.getRange(info.startRow, 1, nb, info.dernierCol).getFontColors();
+  var gs = groupesPoidsVolume(info, bloc, coul, nb), ecrits = 0, i;
+  var formsT = sheet.getRange(info.startRow, 1, nb, info.dernierCol).getFormulas();
+  // total de la ligne tapé à la main (pas de formule) : on n'estime pas ce type pour cette ligne, pour ne pas écraser le total saisi
+  function totalMain(ri, t) { var c = info.totals[t]; return !!c && formsT[ri][c - 1] === "" && !estVide(bloc[ri][c - 1]); }
+
+  if (retirer) {
+    gs.forEach(function (g) {
+      TYPES_POIDS.forEach(function (t) {
+        var c = g.cell[t];
+        if (c && c.est) {
+          var r = sheet.getRange(info.startRow + g.i, c.col);
+          r.clearContent(); r.setFontColor(null); r.clearNote(); ecrits++;
+        }
+      });
+    });
+    assurerTotauxVolume(info); SpreadsheetApp.flush();
+    return { ok: true, retires: ecrits };
+  }
+
+  var sb = 0, sl = 0, sl2 = 0, sn = 0;
+  gs.forEach(function (g) {
+    if (!groupeCoherent(g.v)) return;
+    if (g.v.brut && g.v.lave) { sb += g.v.brut; sl += g.v.lave; }
+    if (g.v.lave && g.v.net) { sl2 += g.v.lave; sn += g.v.net; }
+  });
+  if (!(sb > 0) || !(sl2 > 0)) return { ok: false, error: "Pas assez de pesées complètes pour calculer des ratios." };
+  var rLB = sl / sb, rNL = sn / sl2, details = [];
+
+  gs.forEach(function (g) {
+    var v = g.v;
+    if (!(v.brut || v.lave || v.net) || !groupeCoherent(v)) return;
+    var est = {};
+    if (g.cell.lave && g.cell.lave.vide && !totalMain(g.i, "lave")) {
+      var l = v.brut ? v.brut * rLB : v.net / rNL;
+      if (v.net) l = Math.max(l, v.net);
+      if (v.brut) l = Math.min(l, v.brut);
+      est.lave = l;
+    }
+    if (g.cell.brut && g.cell.brut.vide && !totalMain(g.i, "brut")) {
+      var b = v.lave ? v.lave / rLB : v.net / (rNL * rLB);
+      b = Math.max(b, v.lave || 0, v.net || 0);
+      est.brut = b;
+    }
+    if (g.cell.net && g.cell.net.vide && !totalMain(g.i, "net")) {
+      var n = v.lave ? v.lave * rNL : v.brut * rLB * rNL;
+      if (v.lave) n = Math.min(n, v.lave);
+      if (v.brut) n = Math.min(n, v.brut);
+      est.net = n;
+    }
+    Object.keys(est).forEach(function (t) {
+      var gr = Math.round(est[t]);
+      if (!(gr > 0)) return;
+      var c = g.cell[t], unite = info.units[c.col] || "g";
+      var r = sheet.getRange(info.startRow + g.i, c.col);
+      r.setValue(unite === "kg" ? Math.round(gr) / 1000 : gr);
+      r.setFontColor(COULEUR_ESTIME);
+      r.setNote("Estimé d'après les ratios moyens de la saison (lavé/brut " + Math.round(rLB * 1000) / 10 + " %, net/lavé " + Math.round(rNL * 1000) / 10 + " %). Une vraie saisie remplace cette valeur.");
+      ecrits++;
+      details.push(formatDateFR(bloc[g.i][info.dateCol - 1]) + " " + g.key + " " + t + "=" + gr);
+    });
+  });
+  assurerTotauxVolume(info); SpreadsheetApp.flush();
+  return { ok: true, ecrits: ecrits, rLB: rLB, rNL: rNL, details: details };
+}
+
+function handleEstimerPoids(data) {
+  return avecVerrou(function () {
+    var res = estimerPoidsManquants(data && data.retirer === true);
+    return jsonOutput(res);
+  });
 }
