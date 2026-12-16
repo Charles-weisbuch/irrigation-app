@@ -2998,10 +2998,22 @@ function cmdRendreListe(){
     const cls = (mode === "livree" ? " livree" : (j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : "")))) + (it.honoree && !it.encaissee ? " nonenc" : "");
     const quand = mode === "livree" ? ("livrée" + (it.honoreeLe ? " le " + fmtDateJJMM(it.honoreeLe) : "")) : j === null ? "" : (j < 0 ? "en retard de " + (-j) + " j" : (j === 0 ? "aujourd'hui" : (j === 1 ? "demain" : "dans " + j + " j")));
     const ligne = [];
-    if(it.qualite) ligne.push(escapeHtml(it.qualite));
-    if(it.qte != null) ligne.push(`<span class="${it.qteCalc ? "calc" : ""}">${fmtN(it.qte)} g${it.qteCalc ? " (calculé)" : ""}</span>`);
-    if(it.prix != null) ligne.push(`<span class="${it.prixCalc ? "calc" : ""}">${cmdPrixTexte(it)}${it.prixCalc ? " (calculé)" : ""}</span>`);
-    if(it.prix != null && it.qte > 0) ligne.push(`${fmtEur(it.prix * 1000 / it.qte)}/kg`);
+    const lp = it.prepa && it.prepa.lignes && it.prepa.lignes.length ? it.prepa.lignes : null;
+    if(lp){
+      // commande préparée : on affiche le réel (composition, poids et montant facturés), plus la demande en rappel
+      const typeC = it.type === "Pro" ? "Pro" : "Particulier", tt = cmdTotaux(typeC, lp), pg = lp.reduce((s2, l) => s2 + (Number(l.poids) || 0), 0);
+      const qs = []; lp.forEach(l => { if(l.q && qs.indexOf(l.q) === -1) qs.push(l.q); });
+      if(qs.length) ligne.push(escapeHtml(qs.join(" + ")));
+      ligne.push(`${fmtN(pg)} g`);
+      ligne.push(`<b>${typeC === "Pro" ? fmtEur(tt.ht) + " HT" : fmtEur(tt.ttc) + " TTC"}</b>${typeC === "Pro" ? ` (${fmtEur(tt.ttc)} TTC)` : ""}`);
+      if(pg > 0) ligne.push(`${fmtEur((typeC === "Pro" ? tt.ht : tt.ttc) * 1000 / pg)}/kg`);
+    } else {
+      if(it.qualite) ligne.push(escapeHtml(it.qualite));
+      if(it.qte != null) ligne.push(`<span class="${it.qteCalc ? "calc" : ""}">${fmtN(it.qte)} g${it.qteCalc ? " (calculé)" : ""}</span>`);
+      if(it.prix != null) ligne.push(`<span class="${it.prixCalc ? "calc" : ""}">${cmdPrixTexte(it)}${it.prixCalc ? " (calculé)" : ""}</span>`);
+      if(it.prix != null && it.qte > 0) ligne.push(`${fmtEur(it.prix * 1000 / it.qte)}/kg`);
+    }
+    const demande = lp ? [it.qualite ? escapeHtml(it.qualite) : "", it.qte != null ? fmtN(it.qte) + " g" : "", it.prix != null ? cmdPrixTexte(it) : ""].filter(Boolean).join(" · ") : "";
     const tel = String(it.tel || "").replace(/[^\d+]/g, "");
     const contact = [];
     if(it.tel) contact.push("📞 " + (tel ? `<a href="tel:${tel}">${escapeHtml(it.tel)}</a>` : escapeHtml(it.tel)));
@@ -3012,6 +3024,7 @@ function cmdRendreListe(){
         <div class="cmd-top"><span class="cmd-date">${escapeHtml(cmdDateLibelle(it.date))}</span>${quand ? `<span class="cmd-quand">${quand}</span>` : ""}<span class="cmd-pill">${it.type === "Pro" ? "Pro" : "Particulier"}</span></div>
         <div class="cmd-nom">${escapeHtml(it.client)}${it.encaissee ? `<span class="cmd-enc-tag" style="background:#E8F3EA;color:#1F5A33;">💶 encaissée${it.encaisseeLe ? " le " + escapeHtml(fmtDateJJMM(String(it.encaisseeLe).slice(0, 10))) : ""}</span>` : (it.honoree ? `<span class="cmd-enc-tag">à encaisser</span>` : "")}</div>
         ${ligne.length ? `<div class="cmd-line">${ligne.join(" · ")}</div>` : ""}
+        ${demande ? `<div class="cmd-meta" style="margin-top:2px;">Demandé : ${demande}</div>` : ""}
         ${it.note ? `<div class="cmd-note">📝 ${escapeHtml(it.note)}</div>` : ""}
         ${contact.length ? `<div class="cmd-contact">${contact.join("<br>")}</div>` : ""}
         ${it.prepa ? `<div class="cmd-prepa">✓ Préparée${it.numero ? " · facture " + escapeHtml(it.numero) : ""}</div>` : ""}
@@ -3031,9 +3044,9 @@ function cmdRendreListe(){
         fait = cmdItems.filter(x => x.honoree && x.encaissee).sort((a, b) => (b.honoreeLe || "") < (a.honoreeLe || "") ? -1 : 1).slice(0, 20);
   const sec = (titre, arr, mode, vide) => `<p class="section-title" style="margin:16px 0 8px;">${titre} <span class="unit">(${arr.length})</span></p>` +
     (arr.length ? arr.map(i => carte(i, mode)).join("") : `<p class="loading-msg">${vide}</p>`);
-  box.innerHTML = (aEnc.length ? sec("💶 Livrées, à encaisser", aEnc, "livree", "") : "") +
-    sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
+  box.innerHTML = sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
     sec("À livrer (préparées)", liv, "livrer", "Aucune commande à livrer.") +
+    sec("💶 Livrées, à encaisser", aEnc, "livree", "Aucune commande à encaisser.") +
     sec("Livrées et encaissées (20 dernières)", fait, "livree", "Aucune commande livrée et encaissée.");
 }
 
