@@ -3351,7 +3351,7 @@ function renderCommandePrepa(id){
         </div>
       </div>
       <p class="section-title">Composition de la commande</p>
-      <p class="type-aide" style="margin:-4px 0 8px 2px;">Une ligne par qualité (ou par conditionnement). Le prix au kg part du prix du cours (grille ${type === "Pro" ? "Prix BTB, HT" : "Prix BTC, TTC"}) ; modifie le <b>prix au kg</b> ou le <b>montant</b>, l'autre s'ajuste et la remise s'affiche. <span style="color:#B5540A;font-weight:600;">Orange = calculé</span>.</p>
+      <p class="type-aide" style="margin:-4px 0 8px 2px;">Une ligne par qualité (ou par conditionnement). Le prix au kg part du prix du cours (grille ${type === "Pro" ? "Prix BTB, HT" : "Prix BTC, TTC"}, palier = <b>poids total</b> de la commande) ; modifie le <b>prix au kg</b> ou le <b>montant</b>, l'autre s'ajuste et la remise s'affiche. <span style="color:#B5540A;font-weight:600;">Orange = calculé</span>.</p>
       <div id="pp_lignes"></div>
       <button type="button" class="pp-add" id="pp_add">＋ Ajouter une ligne</button>
       <div class="pp-tot" id="pp_tot"></div>
@@ -3369,10 +3369,12 @@ function renderCommandePrepa(id){
     </main>`;
   $("backBtn").addEventListener("click", renderCommandeSaisie);
 
+  // poids total de la commande : la dégressivité de la grille s'applique sur ce total, pas ligne par ligne
+  const poidsTotal = () => lignes.reduce((s, x) => s + (Math.round(num(x.poids)) || 0), 0);
   function calcul(l){
-    const pts = l.q ? cmdPoints(type, l.q) : [], w = Math.round(num(l.poids)) || 0;
-    const ref = (pts.length && w > 0) ? cmdPrixDeQte(pts, w) : null;
-    const refKg = ref != null ? ref * 1000 / w : (pts.length ? pts[0].prix[0] * 1000 / pts[0].poids : null);
+    const pts = l.q ? cmdPoints(type, l.q) : [], w = Math.round(num(l.poids)) || 0, W = Math.max(poidsTotal(), w);
+    const refKg = pts.length ? (W > 0 ? cmdPrixDeQte(pts, W) * 1000 / W : pts[0].prix[0] * 1000 / pts[0].poids) : null;
+    const ref = (refKg != null && w > 0) ? r2(refKg * w / 1000) : null;
     let kgV = null, mtV = null;
     if(l.drv === "kg" && num(l.kg) > 0){ kgV = num(l.kg); mtV = w > 0 ? r2(w * kgV / 1000) : null; }
     else if(l.drv === "mt" && num(l.mt) > 0){ mtV = num(l.mt); kgV = w > 0 ? mtV * 1000 / w : null; }
@@ -3444,6 +3446,7 @@ function renderCommandePrepa(id){
     else if(f === "kg"){ l.kg = v; l.drv = v !== "" ? "kg" : (l.drv === "kg" ? null : l.drv); }
     else if(f === "mt"){ l.mt = v; l.drv = v !== "" ? "mt" : (l.drv === "mt" ? null : l.drv); }
     majLigne(row, l, (f === "kg" || f === "mt") && v !== "" ? f : null);
+    if(f === "poids") document.querySelectorAll("#pp_lignes .pp-ligne").forEach((r, i) => { if(r !== row) majLigne(r, lignes[i]); });
     totaux();
   });
   $("pp_lignes").addEventListener("change", ev => { if(ev.target.dataset.f === "q"){ const row = ev.target.closest(".pp-ligne"); if(row){ const l = lignes[+row.dataset.i]; l.q = ev.target.value; l.drv = null; l.kg = ""; l.mt = ""; dessiner(); } } });
@@ -3509,7 +3512,8 @@ function blDonnees(it){
     lg = [{ q: it.qualite || "", poids: Number(it.qte) || 0, prix: Number(it.prix) || 0, taux: cmdTaux(type, it.qualite), ref: (Number(it.prixKgRef) > 0 && it.qte > 0) ? Math.round(it.prixKgRef * it.qte / 10) / 100 : null }];
   }
   // prix du cours de chaque ligne (base TTC particulier / HT pro) : enregistré à la préparation, sinon grille actuelle
-  lg.forEach(l => { if(!(l.ref > 0) && l.q && l.poids > 0){ const pts = cmdPoints(type, l.q); l.ref = pts.length ? cmdPrixDeQte(pts, l.poids) : null; } l.remise = (l.ref > 0 && l.prix < l.ref * 0.995) ? r2(l.ref - l.prix) : 0; });
+  const W = lg.reduce((s, l) => s + (l.poids || 0), 0);
+  lg.forEach(l => { if(!(l.ref > 0) && l.q && l.poids > 0){ const pts = cmdPoints(type, l.q); l.ref = pts.length ? r2(cmdPrixDeQte(pts, W) / W * l.poids) : null; } l.remise = (l.ref > 0 && l.prix < l.ref * 0.995) ? r2(l.ref - l.prix) : 0; });
   const t = cmdTotaux(type, lg);
   const date = (it.prepa && it.prepa.date) || todayISO();
   const num = "BL " + (it.numero ? it.numero : date.replace(/-/g, "").slice(2) + "-" + String(it.id || "").slice(-4).toUpperCase());
