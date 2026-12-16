@@ -1040,9 +1040,8 @@ function renderChoice(){
 
       <section class="pole" style="--rows:1">
         <p class="pole-title">${euroIcon()}<span>Vente</span><span class="pole-actions"><button class="pole-chip" id="choiceConsultationVente" type="button">💶 Consulter</button></span></p>
-        <div class="pole-row" style="grid-template-columns: 1fr 1fr;">
-          <button class="tile" id="choiceCommande"><span class="mark" style="background:#980000;"></span><span class="name">Saisie commande</span></button>
-          <button class="tile" id="choiceVente"><span class="mark" style="background:#980000;"></span><span class="name">Saisie vente</span></button>
+        <div class="pole-row" style="grid-template-columns: 1fr;">
+          <button class="tile" id="choiceCommande"><span class="mark" style="background:#980000;"></span><span class="name">Vente et commande</span></button>
         </div>
       </section>
     </main>
@@ -1060,7 +1059,7 @@ function renderChoice(){
   document.getElementById("choiceCarte").addEventListener("click", () => renderCarteRecoltes(renderChoice));
   document.getElementById("choiceConsultationPoids").addEventListener("click", renderConsultationPoids);
   document.getElementById("choiceCommande").addEventListener("click", renderCommandeSaisie);
-  document.getElementById("choiceVente").addEventListener("click", renderVenteSaisie);
+  // « Saisie vente » retirée de l'accueil : les ventes passent par « Vente et commande » (vente auto à la livraison)
   document.getElementById("choiceConsultationVente").addEventListener("click", renderConsultationVente);
   document.getElementById("openSheet").addEventListener("click", ouvrirFichierGoogle);
   document.getElementById("openCorriger").addEventListener("click", () => renderCorriger());
@@ -3079,11 +3078,13 @@ function renderCommandeSaisie(){
     <header class="compact">
       <div class="back-row"><button class="back-btn" id="backBtn">‹</button></div>
       <p class="eyebrow">Vente</p>
-      <h1>Saisie commande</h1>
+      <h1>Vente et commande</h1>
     </header>
     <main class="compact">
       ${needsSetup ? `<div class="setup-banner">⚠️ L'URL du script Google n'est pas encore configurée.</div>` : ""}
       <form id="cmdForm" class="heures-compact" autocomplete="off">
+        <div class="type-seg" id="cm_quand" style="margin-bottom:12px;"><button type="button" data-k="plus_tard">📅 À livrer plus tard</button><button type="button" data-k="maintenant">🤝 Vendu maintenant</button></div>
+        <p class="type-aide" id="cm_quand_aide" style="margin:-6px 0 10px 2px;"></p>
         <div class="field">
           <label>Origine de la commande</label>
           <select id="cm_origine">${CMD_ORIGINES_UI.map(o => `<option value="${escapeHtml(o)}"${o === origineMem ? " selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>
@@ -3123,7 +3124,7 @@ function renderCommandeSaisie(){
         <div class="cm-remise" id="cm_remise" style="display:none;"></div>
         <p class="type-aide" id="cm_calc_aide" style="margin:-4px 0 10px 2px;"></p>
         <div class="field"><label>Note <span class="unit">(particularités : 2×35 g, sous vide…)</span></label><input type="text" id="cm_note" autocomplete="off" placeholder="ex. 2×35 g"></div>
-        <div class="field">
+        <div class="field" id="cm_date_f">
           <label>Date de livraison souhaitée <span class="unit">· obligatoire</span></label>
           <input type="date" id="cm_date">
         </div>
@@ -3139,6 +3140,15 @@ function renderCommandeSaisie(){
   const num = id => parseFloat(String($(id).value).replace(",", "."));
   const statusEl = $("cmdStatus"), saveBtn = $("cmdSaveBtn");
   const iq = $("cm_qte"), ip = $("cm_prix"), ik = $("cm_kg"), iref = $("cm_ref");
+  // « Vendu maintenant » : commande datée du jour, puis composition de la vente, validée livrée (+ encaissée)
+  let quand = "plus_tard";
+  function majQuand(){
+    document.querySelectorAll("#cm_quand button").forEach(b => b.classList.toggle("on", b.dataset.k === quand));
+    const imm = quand === "maintenant";
+    $("cm_date_f").style.display = imm ? "none" : "";
+    $("cmdSaveBtn").textContent = imm ? "Continuer → détail de la vente" : "Enregistrer la commande";
+    $("cm_quand_aide").textContent = imm ? "Saisis le client et la 1re qualité ; tu ajoutes les autres qualités à l'étape suivante, puis tu valides : la vente est enregistrée (livrée, encaissée)." : "La commande attend sa préparation et sa livraison ; la vente s'enregistre quand tu coches « Livrée ».";
+  }
   let type = "";
   const man = { qte: false, prix: false, kg: false };   // champ saisi à la main (sinon : vide ou calculé d'après la grille)
 
@@ -3246,6 +3256,8 @@ function renderCommandeSaisie(){
   ik.addEventListener("input", () => { man.kg = ik.value !== ""; if(man.kg) man.prix = false; recalc(); });
   $("cm_qualite").addEventListener("change", recalc);
   majType();
+  document.querySelectorAll("#cm_quand button").forEach(b => b.addEventListener("click", () => { quand = b.dataset.k; majQuand(); }));
+  majQuand();
 
   // --- origine « Autre »
   $("cm_origine").addEventListener("change", () => { const a = $("cm_origine").value === "Autre"; $("cm_origine_autre").style.display = a ? "block" : "none"; if(a) $("cm_origine_autre").focus(); });
@@ -3311,12 +3323,13 @@ function renderCommandeSaisie(){
   $("cmdForm").addEventListener("submit", async ev => {
     ev.preventDefault();
     if(SCRIPT_URL.indexOf("COLLE_ICI") === 0){ err("Configure d'abord l'URL du script."); return; }
-    const client = $("cm_client").value.trim(), date = $("cm_date").value;
+    const imm = quand === "maintenant";
+    const client = $("cm_client").value.trim(), date = imm ? todayISO() : $("cm_date").value;
     const qte = num("cm_qte"), prix = versNat(num("cm_prix"));
     if(!client) return err("Le nom du client est obligatoire.");
     if(!type) return err("Choisis professionnel ou particulier.");
     if(!date) return err("La date de livraison souhaitée est obligatoire.");
-    if(!(qte > 0) && !(prix > 0)) return err("Renseigne la quantité ou le montant.");
+    if(!(qte > 0) && !(prix > 0)) return err(imm ? "Renseigne la qualité et le poids (ou le montant) de la 1re ligne." : "Renseigne la quantité ou le montant.");
     let origine = $("cm_origine").value;
     if(origine === "Autre"){ const p = $("cm_origine_autre").value.trim(); origine = p ? "Autre : " + p : "Autre"; }
     try{ localStorage.setItem("cmdOrigine", $("cm_origine").value); }catch(e){}
@@ -3338,6 +3351,7 @@ function renderCommandeSaisie(){
     }
     saveBtn.disabled = false;
     if(!conf){ statusEl.textContent = "Envoyée, mais non confirmée par le Sheet — vérifie la liste ci-dessous avant de la ressaisir."; statusEl.className = "status err"; return; }
+    if(imm){ vibrer([60]); renderCommandePrepa(payload.id, { immediat: true }); return; }
     statusEl.textContent = "✓ Commande enregistrée : " + client + " · pour le " + fmtDateJJMM(date);
     statusEl.className = "status ok";
     if(clientsVente.indexOf(client) === -1 && !clientsVente.some(n => cmdNorm(n) === cmdNorm(client))) clientsVente.push(client);
@@ -3381,7 +3395,8 @@ function cmdTotaux(type, lignes){
   return { lignes: out, ht: r2(ht), tva: r2(tva), ttc: r2(ttc) };
 }
 
-function renderCommandePrepa(id){
+function renderCommandePrepa(id, opts){
+  opts = opts || {};
   stopGps();
   const it = cmdItems.find(x => x.id === id);
   if(!it){ renderCommandeSaisie(); return; }
@@ -3407,7 +3422,7 @@ function renderCommandePrepa(id){
     <header class="compact">
       <div class="back-row"><button class="back-btn" id="backBtn">‹</button></div>
       <p class="eyebrow">Commande</p>
-      <h1>Préparation</h1>
+      <h1>${opts.immediat ? "Vente immédiate" : "Préparation"}</h1>
     </header>
     <main class="compact">
       <div class="cmd-card" style="border-left-color:var(--green-mid);margin-bottom:12px;">
@@ -3433,7 +3448,8 @@ function renderCommandePrepa(id){
           <div class="field"><label>Date de la facture</label><input type="date" id="pp_date" value="${escapeHtml((it.prepa && it.prepa.date) || todayISO())}"></div>
         </div>
         <div class="field"><label>Remarque sur la facture <span class="unit">(facultatif)</span></label><input type="text" id="pp_notes" value="${escapeHtml((it.prepa && it.prepa.notes) || "")}" placeholder="ex. Paiement par virement"></div>
-        <button type="button" class="save-btn" id="pp_save" style="background:#980000;">Enregistrer la préparation</button>
+        ${opts.immediat ? `<label style="display:flex;gap:8px;align-items:center;font-weight:700;margin:4px 0 10px;"><input type="checkbox" id="pp_paye" checked style="width:22px;height:22px;accent-color:#411515;"> Payée (encaissée maintenant)</label>` : ""}
+        <button type="button" class="save-btn" id="pp_save" style="background:#980000;">${opts.immediat ? "✓ Valider la vente" : "Enregistrer la préparation"}</button>
         <button type="button" class="save-btn" id="pp_fact" style="background:var(--green-deep);margin-top:8px;">🧾 Voir / imprimer la facture</button>
         <button type="button" class="save-btn" id="pp_bl" style="background:#411515;margin-top:8px;">📦 Bon de livraison (envoi SMS, mail…)</button>
         <div class="status" id="pp_status"></div>
@@ -3559,7 +3575,17 @@ function renderCommandePrepa(id){
     st.textContent = "✓ Préparée — la commande passe dans « À livrer »"; st.className = "status ok"; vibrer([60]);
     return cmdItems.find(x => x.id === id);
   }
-  $("pp_save").addEventListener("click", enregistrer);
+  if(opts.immediat){
+    $("pp_save").addEventListener("click", async () => {
+      const n = await enregistrer(); if(!n) return;
+      st.textContent = "Validation de la vente…"; st.className = "status pending"; $("pp_save").disabled = true;
+      const okL = await cmdHonorer(id, true);
+      const okE = !$("pp_paye").checked || await cmdEncaisser(id, true);
+      $("pp_save").disabled = false;
+      if(okL && okE){ st.textContent = "✓ Vente enregistrée (livrée" + ($("pp_paye").checked ? ", encaissée" : ", à encaisser") + ") — elle figure dans l'onglet Vente"; st.className = "status ok"; vibrer([80, 60, 160]); }
+      else { st.textContent = "Préparation enregistrée, mais la validation n'est pas confirmée — vérifie la commande dans la liste."; st.className = "status err"; }
+    });
+  } else $("pp_save").addEventListener("click", enregistrer);
   $("pp_fact").addEventListener("click", async () => { const n = await enregistrer(); if(n) renderFacture(n.id); });
   $("pp_bl").addEventListener("click", async () => { const n = await enregistrer(); if(n) renderBonLivraison(n.id, () => renderCommandePrepa(id)); });
 }
