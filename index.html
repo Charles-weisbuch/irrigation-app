@@ -668,6 +668,10 @@
   .cmd-contact a{ color:var(--water); font-weight:600; text-decoration:none; }
   .cmd-ok{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--green-mid); cursor:pointer; padding:0 4px; flex-shrink:0; }
   .cmd-ok input{ width:30px; height:30px; accent-color:var(--green-mid); margin:0; }
+  .cmd-checks{ display:flex; flex-direction:column; gap:10px; flex-shrink:0; }
+  .cmd-ok.enc{ color:#411515; } .cmd-ok.enc input{ accent-color:#411515; }
+  .cmd-card.nonenc{ border-left-color:#411515; }
+  .cmd-enc-tag{ display:inline-block; font-size:11px; font-weight:700; color:#411515; background:#F2E4E4; border-radius:999px; padding:1px 8px; margin-left:6px; }
   .cmd-toast{ position:sticky; bottom:12px; background:var(--green-deep); color:#fff; border-radius:12px; padding:10px 14px; align-items:center; justify-content:space-between; gap:10px; font-size:14px; box-shadow:var(--shadow); }
   .cmd-toast button{ background:transparent; border:1.5px solid #fff; color:#fff; border-radius:8px; padding:5px 12px; font-weight:700; }
   .heures-compact .picker-step-label{ font-size: 11px; margin-bottom: 5px; }
@@ -2991,7 +2995,7 @@ function cmdRendreListe(){
   if(nb) nb.textContent = "";
   const carte = (it, mode) => {
     const j = mode === "livree" ? null : cmdJoursAvant(it.date);
-    const cls = mode === "livree" ? " livree" : (j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : "")));
+    const cls = (mode === "livree" ? " livree" : (j === null ? "" : (j < 0 ? " late" : (j === 0 ? " today" : "")))) + (it.honoree && !it.encaissee ? " nonenc" : "");
     const quand = mode === "livree" ? ("livrée" + (it.honoreeLe ? " le " + fmtDateJJMM(it.honoreeLe) : "")) : j === null ? "" : (j < 0 ? "en retard de " + (-j) + " j" : (j === 0 ? "aujourd'hui" : (j === 1 ? "demain" : "dans " + j + " j")));
     const ligne = [];
     if(it.qualite) ligne.push(escapeHtml(it.qualite));
@@ -3006,7 +3010,7 @@ function cmdRendreListe(){
     return `<div class="cmd-card${cls}" data-id="${escapeHtml(it.id)}">
       <div class="cmd-main">
         <div class="cmd-top"><span class="cmd-date">${escapeHtml(cmdDateLibelle(it.date))}</span>${quand ? `<span class="cmd-quand">${quand}</span>` : ""}<span class="cmd-pill">${it.type === "Pro" ? "Pro" : "Particulier"}</span></div>
-        <div class="cmd-nom">${escapeHtml(it.client)}</div>
+        <div class="cmd-nom">${escapeHtml(it.client)}${it.encaissee ? `<span class="cmd-enc-tag" style="background:#E8F3EA;color:#1F5A33;">💶 encaissée${it.encaisseeLe ? " le " + escapeHtml(fmtDateJJMM(String(it.encaisseeLe).slice(0, 10))) : ""}</span>` : (it.honoree ? `<span class="cmd-enc-tag">à encaisser</span>` : "")}</div>
         ${ligne.length ? `<div class="cmd-line">${ligne.join(" · ")}</div>` : ""}
         ${it.note ? `<div class="cmd-note">📝 ${escapeHtml(it.note)}</div>` : ""}
         ${contact.length ? `<div class="cmd-contact">${contact.join("<br>")}</div>` : ""}
@@ -3014,16 +3018,23 @@ function cmdRendreListe(){
         ${mode !== "preparer" ? `<button type="button" class="cmd-bl" data-bl="${escapeHtml(it.id)}">📦 Bon de livraison</button>` : ""}
         <div class="cmd-meta">${it.origine ? "Reçue de " + escapeHtml(it.origine) : ""}${it.origine && it.saisie ? " · " : ""}${it.saisie ? "saisie le " + escapeHtml(fmtDateJJMM(it.saisie)) : ""}</div>
       </div>
-      ${mode === "preparer" ? "" : `<label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande livrée"${mode === "livree" ? " checked" : ""}><span>Livrée</span></label>`}
+      <div class="cmd-checks">
+        ${mode === "preparer" ? "" : `<label class="cmd-ok"><input type="checkbox" data-id="${escapeHtml(it.id)}" aria-label="Commande livrée"${it.honoree ? " checked" : ""}><span>Livrée</span></label>`}
+        <label class="cmd-ok enc"><input type="checkbox" data-enc="${escapeHtml(it.id)}" aria-label="Commande encaissée"${it.encaissee ? " checked" : ""}><span>Encaissée</span></label>
+      </div>
     </div>`;
   };
-  const prep = cmdItems.filter(x => !x.honoree && !x.prepa), liv = cmdItems.filter(x => !x.honoree && x.prepa),
-        fait = cmdItems.filter(x => x.honoree).sort((a, b) => (b.honoreeLe || "") < (a.honoreeLe || "") ? -1 : 1).slice(0, 20);
+  // non encaissées d'abord (tri stable : l'ordre par date est conservé à l'intérieur)
+  const nonEncFirst = arr => arr.filter(x => !x.encaissee).concat(arr.filter(x => x.encaissee));
+  const aEnc = cmdItems.filter(x => x.honoree && !x.encaissee).sort((a, b) => (a.honoreeLe || "") < (b.honoreeLe || "") ? -1 : 1);
+  const prep = nonEncFirst(cmdItems.filter(x => !x.honoree && !x.prepa)), liv = nonEncFirst(cmdItems.filter(x => !x.honoree && x.prepa)),
+        fait = cmdItems.filter(x => x.honoree && x.encaissee).sort((a, b) => (b.honoreeLe || "") < (a.honoreeLe || "") ? -1 : 1).slice(0, 20);
   const sec = (titre, arr, mode, vide) => `<p class="section-title" style="margin:16px 0 8px;">${titre} <span class="unit">(${arr.length})</span></p>` +
     (arr.length ? arr.map(i => carte(i, mode)).join("") : `<p class="loading-msg">${vide}</p>`);
-  box.innerHTML = sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
+  box.innerHTML = (aEnc.length ? sec("💶 Livrées, à encaisser", aEnc, "livree", "") : "") +
+    sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
     sec("À livrer (préparées)", liv, "livrer", "Aucune commande à livrer.") +
-    sec("Livrées (20 dernières)", fait, "livree", "Aucune commande livrée.");
+    sec("Livrées et encaissées (20 dernières)", fait, "livree", "Aucune commande livrée et encaissée.");
 }
 
 // Coche / décoche « honorée » : écrit dans le Sheet, puis relit la liste pour confirmer.
@@ -3032,6 +3043,16 @@ async function cmdHonorer(id, honoree){
   for(let i = 0; i < 5; i++){
     await attendre(i === 0 ? 600 : 900);
     try{ await cmdLire(); const n = cmdItems.find(x => x.id === id); if(n && !!n.honoree === honoree) return true; }catch(e){ /* nouvelle tentative */ }
+  }
+  return false;
+}
+
+// Coche / décoche « encaissée » : écrit dans le Sheet, puis relit la liste pour confirmer.
+async function cmdEncaisser(id, oui){
+  try{ await cmdPoster({ mode: "commandeEncaisser", id: id, encaissee: oui }); }catch(e){ return false; }
+  for(let i = 0; i < 5; i++){
+    await attendre(i === 0 ? 600 : 900);
+    try{ await cmdLire(); const n = cmdItems.find(x => x.id === id); if(n && !!n.encaissee === oui) return true; }catch(e){ /* nouvelle tentative */ }
   }
   return false;
 }
@@ -3213,6 +3234,17 @@ function renderCommandeSaisie(){
     const b = t.querySelector("button"); if(b && cb) b.onclick = cb;
   }
   $("cmdListe").addEventListener("change", async ev => {
+    const ce = ev.target.closest("input[type=checkbox][data-enc]");
+    if(ce){
+      const id = ce.dataset.enc, it = cmdItems.find(x => x.id === id), val = ce.checked;
+      ce.disabled = true;
+      const ok = await cmdEncaisser(id, val);
+      cmdRendreListe();
+      if(!ok){ afficherToast(`<span>⚠️ Non confirmée par le Sheet — vérifie la liste.</span>`); return; }
+      vibrer([60]);
+      afficherToast(`<span>${val ? "💶 " + escapeHtml(it ? it.client : "Commande") + " encaissée" : "↩ " + escapeHtml(it ? it.client : "Commande") + " : encaissement annulé"}</span>`);
+      return;
+    }
     const cb = ev.target.closest("input[type=checkbox][data-id]");
     if(!cb) return;
     const id = cb.dataset.id, it = cmdItems.find(x => x.id === id);

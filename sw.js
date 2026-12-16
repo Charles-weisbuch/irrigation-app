@@ -1,4 +1,4 @@
-const CACHE_NAME = "irrigation-v47";
+const CACHE_NAME = "irrigation-v48";
 const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
