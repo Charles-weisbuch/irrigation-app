@@ -3069,6 +3069,16 @@ async function cmdEncaisser(id, oui){
   return false;
 }
 
+// Correction d'une commande (date de livraison, annulation de la préparation, suppression) : écrit, puis relit pour confirmer.
+async function cmdModifier(payload, verifie){
+  try{ await cmdPoster(Object.assign({ mode: "commandeModifier" }, payload)); }catch(e){ return false; }
+  for(let i = 0; i < 5; i++){
+    await attendre(i === 0 ? 700 : 1000);
+    try{ await cmdLire(); if(verifie(cmdItems.find(x => x.id === payload.id))) return true; }catch(e){ /* nouvelle tentative */ }
+  }
+  return false;
+}
+
 function renderCommandeSaisie(){
   stopGps();
   const needsSetup = SCRIPT_URL.indexOf("COLLE_ICI") === 0;
@@ -3486,8 +3496,48 @@ function renderCommandePrepa(id, opts){
         <button type="button" class="save-btn" id="pp_bl" style="background:#411515;margin-top:8px;">📦 Bon de livraison (envoi SMS, mail…)</button>
         <div class="status" id="pp_status"></div>
       </div>
+      ${opts.immediat ? "" : `
+      <p class="section-title" style="margin-top:22px;">Corriger la commande</p>
+      <div class="heures-compact">
+        <div class="field"><label>Date de livraison</label>
+          <div style="display:flex;gap:8px;"><input type="date" id="pp_dliv" value="${escapeHtml(it.date || "")}" style="flex:1;">
+          <button type="button" class="save-btn" id="pp_dliv_ok" style="width:auto;margin:0;padding:0 16px;background:var(--green-deep);">Changer</button></div>
+        </div>
+        ${it.prepa && !it.honoree ? `<button type="button" class="save-btn" id="pp_annul" style="background:#fff;color:#411515;border:1.5px solid #411515;">↩ Annuler la préparation (repasser en « À préparer »)</button>` : ""}
+        <button type="button" class="save-btn" id="pp_suppr" style="background:#fff;color:var(--danger);border:1.5px solid var(--danger);margin-top:8px;">🗑 Supprimer cette commande</button>
+        <div class="status" id="pp_status2"></div>
+      </div>`}
     </main>`;
   $("backBtn").addEventListener("click", renderCommandeSaisie);
+  if(!opts.immediat){
+    const st2 = $("pp_status2");
+    const msg = (t, c) => { st2.textContent = t; st2.className = "status " + c; };
+    $("pp_dliv_ok").addEventListener("click", async () => {
+      const d = $("pp_dliv").value;
+      if(!d){ msg("⚠️ Choisis une date.", "err"); return; }
+      if(d === it.date){ msg("C'est déjà la date de livraison.", "ok"); return; }
+      $("pp_dliv_ok").disabled = true; msg("Enregistrement…", "pending");
+      const ok = await cmdModifier({ id: id, action: "date", date: d }, n => n && n.date === d);
+      $("pp_dliv_ok").disabled = false;
+      if(ok){ it.date = d; msg("✓ Livraison prévue le " + fmtDateJJMM(d), "ok"); vibrer([60]); }
+      else msg("Non confirmée par le Sheet — réessaie.", "err");
+    });
+    if($("pp_annul")) $("pp_annul").addEventListener("click", async () => {
+      if(!confirm("Annuler la préparation de « " + it.client + " » ? La composition et le n° de facture saisis seront effacés ; la commande repasse dans « À préparer ».")) return;
+      $("pp_annul").disabled = true; msg("Annulation…", "pending");
+      const ok = await cmdModifier({ id: id, action: "annulerPrepa" }, n => n && !n.prepa);
+      if(ok){ vibrer([60]); renderCommandeSaisie(); }
+      else { $("pp_annul").disabled = false; msg("Non confirmée par le Sheet — réessaie.", "err"); }
+    });
+    $("pp_suppr").addEventListener("click", async () => {
+      const avert = it.honoree ? "\n\nElle est déjà livrée : la vente correspondante sera aussi retirée de l'onglet Vente." : "";
+      if(!confirm("Supprimer définitivement la commande de « " + it.client + " » (" + cmdDateLibelle(it.date) + ") ?" + avert)) return;
+      $("pp_suppr").disabled = true; msg("Suppression…", "pending");
+      const ok = await cmdModifier({ id: id, action: "supprimer" }, n => !n);
+      if(ok){ vibrer([60, 40, 60]); renderCommandeSaisie(); }
+      else { $("pp_suppr").disabled = false; msg("Non confirmée par le Sheet — réessaie.", "err"); }
+    });
+  }
   const ed = editeurLignes($("pp_ed"), { getType: () => type, lignes: lignes, qteDemandee: opts.immediat ? null : it.qte, libellePoids: opts.immediat ? "Poids vendu" : "Poids préparé" });
 
   const st = $("pp_status");

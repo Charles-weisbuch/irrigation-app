@@ -114,6 +114,7 @@ function doPost(e) {
   if (data.mode === "commandeHonorer") return handleCommandeHonorer(data);
   if (data.mode === "commandePrepa") return handleCommandePrepa(data);
   if (data.mode === "commandeEncaisser") return handleCommandeEncaisser(data);
+  if (data.mode === "commandeModifier") return handleCommandeModifier(data);
   if (data.mode === "estimerPoids") return handleEstimerPoids(data);
   return handleArrosage(data);
   } catch (err) {
@@ -3628,6 +3629,41 @@ function cmdSyncVente(sh, row, depuisPrepa) {
     try { journaliser("erreur", "vente auto", null, null, String(err)); } catch (e1) {}
     return "erreur : " + err.message;
   }
+}
+
+// Correction d'une commande depuis l'appli : changer la date de livraison, annuler la préparation, supprimer la commande
+function handleCommandeModifier(data) {
+  return avecVerrou(function () {
+    var id = cmdTexte(data.id, 40), sh = cmdOnglet(false);
+    if (!id || !sh) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var row = cmdTrouverLigne(sh, id);
+    if (!row) return jsonOutput({ ok: false, error: "Commande introuvable." });
+    var r = sh.getRange(row, 1, 1, CMD_ENTETES.length).getValues()[0];
+    var hon = cmdEstHonoree(r[CMD_COL.honoree - 1]);
+    if (data.action === "date") {
+      var d = cmdTexte(data.date, 10);
+      if (!dateIsoValide(d)) return jsonOutput({ ok: false, error: "Date invalide." });
+      sh.getRange(row, CMD_COL.date).setValue(parseDateOnly(d)).setNumberFormat(FORMAT_DATE);
+      return jsonOutput({ ok: true });
+    }
+    if (data.action === "annulerPrepa") {
+      if (hon) return jsonOutput({ ok: false, error: "Commande déjà livrée : décoche « Livrée » d'abord." });
+      sh.getRange(row, CMD_COL.prepa).setValue("");
+      sh.getRange(row, CMD_COL.numero).setValue("");
+      return jsonOutput({ ok: true });
+    }
+    if (data.action === "supprimer") {
+      // vente écrite automatiquement à la livraison : on la retire de l'onglet Vente avant d'effacer la commande
+      var ancien = null;
+      try { ancien = r[CMD_COL.vente - 1] ? JSON.parse(String(r[CMD_COL.vente - 1])) : null; } catch (e0) { ancien = null; }
+      if (ancien) { try { venteRetirer(ancien); } catch (e1) { return jsonOutput({ ok: false, error: "Vente associée non retirée : " + e1.message }); } }
+      row = cmdTrouverLigne(sh, id);
+      if (row) sh.deleteRow(row);
+      try { journaliser("commande", "suppression", null, null, id + " " + String(r[CMD_COL.client - 1] || "")); } catch (e2) {}
+      return jsonOutput({ ok: true });
+    }
+    return jsonOutput({ ok: false, error: "Action inconnue." });
+  });
 }
 
 // Encaissement d'une commande (case « Encaissée » + date), indépendant de la livraison
