@@ -3369,8 +3369,25 @@ function editeurLignes(root, cfg){
     else { kgV = refKg; mtV = ref; }
     return { w, ref, refKg, kgV, mtV };
   }
+  // Montant saisi sans poids (ex. « une truffe pour 40 € ») : poids correspondant au prix du cours (grille, palier = poids total)
+  function poidsPourMontant(l){
+    const mt = num(l.mt);
+    if(!(mt > 0) || !l.q || !cfg.getType()) return null;
+    const pts = cmdPoints(type(), l.q); if(!pts.length) return null;
+    const autres = lignes.reduce((s2, x) => s2 + (x === l ? 0 : (Math.round(num(x.poids)) || 0)), 0);
+    const cout = w => { const W = autres + w; return W > 0 ? cmdPrixDeQte(pts, W) * w / W : 0; };
+    let lo = 0, hi = 1;
+    while(cout(hi) < mt && hi < 100000) hi *= 2;
+    for(let i = 0; i < 60; i++){ const mid = (lo + hi) / 2; if(cout(mid) < mt) lo = mid; else hi = mid; }
+    return Math.max(1, Math.round((lo + hi) / 2));
+  }
+  function majPoidsAuto(l){
+    if(!l.poidsAuto) return;
+    const w = poidsPourMontant(l);
+    l.poids = w ? String(w) : "";
+  }
   function lignesCalc(){
-    return lignes.map(l => { const c = calcul(l); return { q: l.q, poids: c.w, prix: c.mtV > 0 ? r2(c.mtV) : 0, calc: !l.drv, taux: cmdTaux(type(), l.q), ref: c.ref }; });
+    return lignes.map(l => { const c = calcul(l); return { q: l.q, poids: c.w, prix: c.mtV > 0 ? r2(c.mtV) : 0, calc: !l.drv, taux: cmdTaux(type(), l.q), ref: (l.poidsAuto && c.mtV > 0) ? r2(c.mtV) : c.ref }; });  // poids calculé d'après le montant = prix du cours (l'arrondi au gramme n'est pas une remise)
   }
   function majInfos(lc){
     const t = cmdTotaux(type(), lc);
@@ -3384,6 +3401,9 @@ function editeurLignes(root, cfg){
         else if(e >= 0.5) parts.push(`<span style="color:#8A4A10;font-weight:700;">majoration +${e.toFixed(1).replace(".", ",")} % (+${fmtEur(aff(l.prix - l.ref, l))})</span>`);
       }
       if(l.poids > 0 && l.prix > 0) parts.push(modePx === "TTC" ? `${fmtEur(t.lignes[i].ht * 1000 / l.poids)}/kg HT` : `${fmtEur(t.lignes[i].ttc * 1000 / l.poids)}/kg TTC`);
+      const lb = lignes[i];
+      if(lb.poidsAuto && lb.poids !== "") parts.unshift(`<b style="color:#B5540A;">≈ ${fmtN(num(lb.poids))} g pour ${fmtEur(aff(num(lb.mt), l))} ${modePx}</b> (poids calculé au prix du cours)`);
+      else if(lb.drv === "mt" && num(lb.mt) > 0 && !(num(lb.poids) > 0)) parts.unshift(`<i>choisis la qualité${cfg.getType() ? "" : " et particulier / pro"} pour calculer le poids</i>`);
       if(!cfg.getType() && l.q) parts.push(`<i>choisis particulier / pro pour le prix du cours</i>`);
       el.innerHTML = parts.join(" · ");
     });
@@ -3406,11 +3426,14 @@ function editeurLignes(root, cfg){
     const c = calcul(l), ik = row.querySelector('[data-f="kg"]'), im = row.querySelector('[data-f="mt"]');
     if(saufF !== "kg"){ const auto = l.drv !== "kg"; ik.value = (c.kgV != null && isFinite(c.kgV)) ? kgTxt(aff(c.kgV, l)) : (auto ? "" : l.kg); ik.classList.toggle("calc", auto && c.kgV != null); }
     if(saufF !== "mt"){ const auto = l.drv !== "mt"; im.value = c.mtV != null ? (Math.round(aff(c.mtV, l) * 100) / 100).toFixed(2) : (auto ? "" : l.mt); im.classList.toggle("calc", auto && c.mtV != null); }
+    const ip = row.querySelector('[data-f="poids"]');
+    if(ip && saufF !== "poids"){ ip.value = l.poids; ip.classList.toggle("calc", !!l.poidsAuto && l.poids !== ""); }
     if(saufF === "kg") ik.classList.remove("calc");
     if(saufF === "mt") im.classList.remove("calc");
   }
   function dessiner(){
     const qualites = cmdQualitesListe();
+    lignes.forEach(majPoidsAuto);
     root.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === modePx));
     box.innerHTML = lignes.map((l, i) => `<div class="pp-ligne" data-i="${i}">
         <select data-f="q"><option value="">— qualité —</option>${qualites.map(q => `<option value="${escapeHtml(q)}"${q === l.q ? " selected" : ""}>${escapeHtml(q)}</option>`).join("")}</select>
@@ -3428,14 +3451,18 @@ function editeurLignes(root, cfg){
     const row = ev.target.closest(".pp-ligne"); if(!row) return;
     const l = lignes[+row.dataset.i], f = ev.target.dataset.f, v = ev.target.value;
     if(f === "q") return;
-    if(f === "poids") l.poids = v;
+    if(f === "poids"){ l.poids = v; l.poidsAuto = false; }
     else if(f === "kg"){ l.kg = v !== "" && num(v) > 0 ? String(nat(num(v), l)) : v; l.drv = v !== "" ? "kg" : (l.drv === "kg" ? null : l.drv); }
-    else if(f === "mt"){ l.mt = v !== "" && num(v) > 0 ? String(nat(num(v), l)) : v; l.drv = v !== "" ? "mt" : (l.drv === "mt" ? null : l.drv); }
-    majLigne(row, l, (f === "kg" || f === "mt") && v !== "" ? f : null);
-    if(f === "poids") box.querySelectorAll(".pp-ligne").forEach((r, i) => { if(r !== row) majLigne(r, lignes[i]); });
+    else if(f === "mt"){
+      l.mt = v !== "" && num(v) > 0 ? String(nat(num(v), l)) : v; l.drv = v !== "" ? "mt" : (l.drv === "mt" ? null : l.drv);
+      // pas de poids saisi : on le calcule d'après le montant
+      if(l.poids === "" || l.poidsAuto){ l.poidsAuto = v !== ""; if(l.poidsAuto) majPoidsAuto(l); else l.poids = ""; }
+    }
+    majLigne(row, l, (f === "kg" || f === "mt") && v !== "" ? f : (f === "poids" ? "poids" : null));
+    if(f === "poids" || (f === "mt" && l.poidsAuto)) box.querySelectorAll(".pp-ligne").forEach((r, i) => { if(r !== row) majLigne(r, lignes[i]); });
     totaux();
   });
-  box.addEventListener("change", ev => { if(ev.target.dataset.f === "q"){ const row = ev.target.closest(".pp-ligne"); if(row){ const l = lignes[+row.dataset.i]; l.q = ev.target.value; l.drv = null; l.kg = ""; l.mt = ""; dessiner(); } } });
+  box.addEventListener("change", ev => { if(ev.target.dataset.f === "q"){ const row = ev.target.closest(".pp-ligne"); if(row){ const l = lignes[+row.dataset.i]; l.q = ev.target.value; if(l.poidsAuto){ l.kg = ""; } else { l.drv = null; l.kg = ""; l.mt = ""; } dessiner(); } } });
   box.addEventListener("click", ev => {
     const b = ev.target.closest("[data-del]"); if(!b) return;
     lignes.splice(+b.dataset.del, 1); if(!lignes.length) lignes.push({ q: "", poids: "", kg: "", mt: "", drv: null });
