@@ -1104,6 +1104,10 @@ let bilansCache = null; // évite de recharger à chaque aller-retour dans la m�
 
 // Contourne le blocage CORS en lecture via JSONP (une balise <script> n'est pas
 // soumise aux mêmes restrictions qu'une requête fetch/XHR classique).
+// Anciens intitulés de qualité (avant le 22/12/2026) : convertis à la lecture, au cas où un téléphone pas à jour en enregistre encore.
+function nomsQualites(d){
+  return d ? JSON.parse(JSON.stringify(d).replace(/2e choix \(beaux morceaux\)/g, "2e choix").replace(/Petits morceaux/g, "Morceaux")) : d;
+}
 function fetchJSONP(action, params, delai){
   return new Promise((resolve, reject) => {
     const cbName = "jsonpCallback_" + Date.now() + "_" + Math.floor(Math.random()*100000);
@@ -1118,7 +1122,7 @@ function fetchJSONP(action, params, delai){
       clearTimeout(timeout);
     }
 
-    window[cbName] = (data) => { cleanup(); resolve(data); };
+    window[cbName] = (data) => { cleanup(); resolve(action === "commandes" || action === "grillesPrix" ? nomsQualites(data) : data); };
 
     const scriptTag = document.createElement("script");
     let extra = "";
@@ -2937,7 +2941,7 @@ async function lireVentes(){
 
 /* ---------- Commandes : saisie + liste à honorer (triée par date souhaitée) ---------- */
 const CMD_ORIGINES_UI = ["Paul", "René", "Charles", "Site internet", "Autre"];
-const CMD_QUALITES_DEFAUT = ["Extra", "1er choix", "2e choix (beaux morceaux)", "Petits morceaux", "Brisure"];
+const CMD_QUALITES_DEFAUT = ["Extra", "1er choix", "2e choix", "Morceaux", "Brisure"];
 // Tuber brumale : toujours proposée dans les commandes, même absente de la grille de prix (prix à saisir à la main).
 const CMD_QUALITE_BRUMALE = "Brumale (Tuber brumale)";
 function avecBrumale(liste){ return liste.some(q => /brumale/i.test(q)) ? liste : liste.concat([CMD_QUALITE_BRUMALE]); }
@@ -4261,7 +4265,7 @@ async function renderConsultationVente(){
    💶 GRILLES DE PRIX — lues en direct dans les onglets « Prix BTC » / « Prix BTB » du Sheet
    ============================================================ */
 let grillesPrixCache = null;
-try{ grillesPrixCache = JSON.parse(localStorage.getItem("grillesPrix") || "null"); }catch(e){}
+try{ grillesPrixCache = nomsQualites(JSON.parse(localStorage.getItem("grillesPrix") || "null")); }catch(e){}
 
 function prixFmt(n){ return n == null ? "–" : Number(n).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €"; }
 function prixFmtKg(n){ return n == null ? "–" : Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 0 }) + " €"; }
