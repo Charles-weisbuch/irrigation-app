@@ -598,6 +598,8 @@
   .heures-compact .row-2{ gap: 10px; }
   /* ---------- Commandes ---------- */
   .cmd-card{ cursor:pointer; }
+  .cmd-vol{ background:var(--card); border-radius:12px; padding:8px 14px; margin-bottom:10px; box-shadow:0 1px 4px rgba(31,61,43,.10); }
+  .cmd-vol .pp-row b{ white-space:nowrap; margin-left:10px; }
   .cmd-note{ font-size:13px; font-weight:600; color:#7A3E00; background:#FFF1D6; border-radius:8px; padding:3px 8px; margin-top:4px; display:inline-block; }
   .cmd-prepa{ font-size:12px; color:var(--green-mid); font-weight:700; margin-top:3px; }
   .pp-ligne{ display:grid; grid-template-columns:1fr 1fr 1fr 34px; gap:6px; margin-bottom:12px; align-items:end; padding-bottom:10px; border-bottom:1px solid #E4DCC8; }
@@ -2988,6 +2990,29 @@ function cmdPrixTexte(it){
   return fmtEur(it.prix) + (it.base ? " " + it.base : "");
 }
 
+// Volumes restant à préparer, cumulés par qualité (détail des lignes si la commande en a, sinon qualité + quantité).
+function cmdVolumesAPreparer(cmds){
+  const vol = {};
+  cmds.forEach(it => {
+    const src = it.lignes && it.lignes.length ? it.lignes : [{ q: it.qualite, poids: it.qte }];
+    src.forEach(l => {
+      const q = l.q || "Qualité non précisée", v = vol[q] || (vol[q] = { q: q, g: 0, ids: {}, sansPoids: 0 });
+      const g = Number(l.poids) || 0;
+      v.g += g; v.ids[it.id] = 1; if(!(g > 0)) v.sansPoids++;
+    });
+  });
+  const ordre = avecBrumale(CMD_QUALITES_DEFAUT), rang = q => { const i = ordre.indexOf(q); return i === -1 ? ordre.length : i; };
+  return Object.keys(vol).map(k => vol[k]).sort((a, b) => rang(a.q) - rang(b.q));
+}
+function cmdVolumesHtml(cmds){
+  const vols = cmdVolumesAPreparer(cmds);
+  if(!vols.length) return "";
+  return `<div class="cmd-vol">` + vols.map(v => {
+    const n = Object.keys(v.ids).length;
+    return `<div class="pp-row"><span>${escapeHtml(v.q)} <small>· ${n} commande${n > 1 ? "s" : ""}${v.sansPoids ? " · " + v.sansPoids + " sans poids" : ""}</small></span><b>${fmtN(v.g)} g</b></div>`;
+  }).join("") + `<div class="pp-row pp-big"><b>Total à préparer</b><b>${fmtN(vols.reduce((t, v) => t + v.g, 0))} g</b></div></div>`;
+}
+
 function cmdRendreListe(){
   const box = document.getElementById("cmdListe"), nb = document.getElementById("cmdNb");
   if(!box) return;
@@ -3041,9 +3066,9 @@ function cmdRendreListe(){
   const aEnc = cmdItems.filter(x => x.honoree && !x.encaissee).sort((a, b) => (a.honoreeLe || "") < (b.honoreeLe || "") ? -1 : 1);
   const prep = nonEncFirst(cmdItems.filter(x => !x.honoree && !x.prepa)), liv = nonEncFirst(cmdItems.filter(x => !x.honoree && x.prepa)),
         fait = cmdItems.filter(x => x.honoree && x.encaissee).sort((a, b) => (b.honoreeLe || "") < (a.honoreeLe || "") ? -1 : 1).slice(0, 20);
-  const sec = (titre, arr, mode, vide) => `<p class="section-title" style="margin:16px 0 8px;">${titre} <span class="unit">(${arr.length})</span></p>` +
+  const sec = (titre, arr, mode, vide, avant) => `<p class="section-title" style="margin:16px 0 8px;">${titre} <span class="unit">(${arr.length})</span></p>` + (avant || "") +
     (arr.length ? arr.map(i => carte(i, mode)).join("") : `<p class="loading-msg">${vide}</p>`);
-  box.innerHTML = sec("À préparer", prep, "preparer", "Aucune commande à préparer.") +
+  box.innerHTML = sec("À préparer", prep, "preparer", "Aucune commande à préparer.", cmdVolumesHtml(prep)) +
     sec("À livrer (préparées)", liv, "livrer", "Aucune commande à livrer.") +
     sec("💶 Livrées, à encaisser", aEnc, "livree", "Aucune commande à encaisser.") +
     sec("Livrées et encaissées (20 dernières)", fait, "livree", "Aucune commande livrée et encaissée.");
