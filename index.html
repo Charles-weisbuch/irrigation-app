@@ -598,6 +598,14 @@
   .heures-compact .row-2{ gap: 10px; }
   /* ---------- Commandes ---------- */
   .cmd-card{ cursor:pointer; }
+  .cmd-choix{ position:fixed; inset:0; z-index:1000; background:rgba(19,7,1,.55); display:flex; align-items:flex-end; justify-content:center; padding:12px; }
+  .cmd-choix-box{ background:#fff; border-radius:16px; padding:16px; width:100%; max-width:480px; max-height:88vh; overflow:auto; box-shadow:0 6px 30px rgba(0,0,0,.35); }
+  .cmd-choix-box h2{ font-size:18px; margin:0 0 6px; }
+  .cmd-choix-box p{ font-size:13.5px; margin:0 0 10px; color:var(--ink-soft); }
+  .cmd-choix-box button{ display:block; width:100%; text-align:left; border-radius:12px; padding:11px 13px; margin-top:8px; font-family:inherit; font-size:15px; font-weight:700; cursor:pointer; background:#fff; color:#411515; border:1.5px solid #411515; }
+  .cmd-choix-box button.maj{ background:#E8F3EA; color:#1F5A33; border-color:#7FA88A; }
+  .cmd-choix-box button small{ display:block; font-weight:500; font-size:13px; margin-top:2px; }
+  .cmd-choix-box button.annul{ border-color:transparent; text-align:center; color:var(--ink-soft); }
   .cmd-vol{ background:var(--card); border-radius:12px; padding:8px 14px; margin-bottom:10px; box-shadow:0 1px 4px rgba(31,61,43,.10); }
   .cmd-vol .pp-row b{ white-space:nowrap; margin-left:10px; }
   .cmd-note{ font-size:13px; font-weight:600; color:#7A3E00; background:#FFF1D6; border-radius:8px; padding:3px 8px; margin-top:4px; display:inline-block; }
@@ -3104,6 +3112,64 @@ async function cmdModifier(payload, verifie){
   return false;
 }
 
+// Commandes non livrées au nom de ce client (accents, majuscules et ponctuation ignorés ; « Le Chouan » retrouve « Le Chouan Morceaux »,
+// et une lettre d'écart est tolérée : « Dutel » retrouve « Butel »).
+function cmdUneLettrePres(a, b){
+  if(Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while(i < a.length && i < b.length && a[i] === b[i]) i++;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
+}
+function cmdEnCoursPour(client){
+  const cle = t => cmdNorm(t).replace(/[^a-z0-9]+/g, " ").trim(), k = cle(client);
+  if(!k) return [];
+  const debut = (a, b) => a.length >= 4 && b.indexOf(a + " ") === 0;
+  return cmdItems.filter(x => { if(x.honoree) return false; const c = cle(x.client); return c === k || debut(c, k) || debut(k, c) || cmdUneLettrePres(c, k); });
+}
+function cmdResume(it){
+  const src = it.prepa && it.prepa.lignes && it.prepa.lignes.length ? it.prepa.lignes : (it.lignes && it.lignes.length ? it.lignes : null);
+  if(!src) return [it.qualite, it.qte != null ? fmtN(it.qte) + " g" : ""].filter(Boolean).join(" ");
+  const g = {}; src.forEach(l => { g[l.q || "?"] = (g[l.q || "?"] || 0) + (Number(l.poids) || 0); });
+  return Object.keys(g).map(q => q + " " + fmtN(g[q]) + " g").join(" + ");
+}
+// Vente directe alors qu'une commande attend : renvoie la commande choisie, "nouvelle" (vente séparée) ou null (annuler).
+function cmdChoisirCommande(cmds, resumeVente, saisie){
+  return new Promise(fin => {
+    const d = document.createElement("div"); d.className = "cmd-choix";
+    const perdu = it => [["note", "la note"], ["adresse", "l'adresse"], ["tel", "le téléphone"], ["mail", "le mail"]]
+      .filter(a => saisie[a[0]] && cmdNorm(saisie[a[0]]) !== cmdNorm(it[a[0]])).map(a => a[1]);
+    d.innerHTML = `<div class="cmd-choix-box" role="dialog" aria-modal="true" aria-labelledby="cmdChoixTitre">
+      <h2 id="cmdChoixTitre">${cmds.length > 1 ? "Des commandes attendent" : "Une commande attend"} déjà à ce nom (ou presque)</h2>
+      <p>Tu vends : <b>${escapeHtml(resumeVente)}</b>. Si c'est cette commande, mets-la à jour : elle passe en « Livrée » avec les poids et prix que tu viens de saisir.</p>
+      ${cmds.map((it, i) => { const pe = perdu(it); return `<button type="button" class="maj" data-i="${i}">✓ Mettre à jour la commande ${it.date ? "du " + escapeHtml(cmdDateLibelle(it.date)) : "sans date"}
+        <small>${escapeHtml(it.client)} · ${escapeHtml(cmdResume(it))} · ${it.prepa ? "préparée" : "à préparer"}${it.encaissee ? " · déjà encaissée" : ""}</small>${it.note ? `<small>📝 ${escapeHtml(it.note)}</small>` : ""}${pe.length ? `<small style="color:#8A4A10;">Non repris de ta saisie : ${pe.join(", ")}</small>` : ""}</button>`; }).join("")}
+      <button type="button" data-i="nouvelle">＋ Enregistrer une vente séparée<small>La commande reste à livrer</small></button>
+      <button type="button" class="annul" data-i="annuler">Annuler</button></div>`;
+    d.addEventListener("click", ev => {
+      const b = ev.target.closest("[data-i]"); if(!b) return;
+      d.remove(); const v = b.dataset.i;
+      fin(v === "annuler" ? null : (v === "nouvelle" ? v : cmds[+v]));
+    });
+    app.appendChild(d);
+  });
+}
+// Enregistre la vente sur la commande existante : composition réelle (confirmée par le Sheet), puis livrée, puis encaissée si payée.
+async function cmdVendreSurCommande(it, lignes, typeSaisi, payee){
+  const pro = it.type === "Pro", maj = Date.now().toString(36) + Math.random().toString(36).slice(2, 5), p = it.prepa || {};
+  // prix saisis dans l'autre base (HT / TTC) que celle de la commande : convertis
+  const conv = (x, t) => (x == null || pro === (typeSaisi === "Pro")) ? x : Math.round((pro ? x / (1 + t) : x * (1 + t)) * 100) / 100;
+  const lp = lignes.map(l => Object.assign({}, l, { prix: conv(l.prix, l.taux), ref: conv(l.ref, l.taux) }));
+  try{ await cmdPoster({ mode: "commandePrepa", id: it.id, numero: it.numero || "", date: (it.numero && p.date) || todayISO(), notes: p.notes || "", base: pro ? "HT" : "TTC", maj: maj, lignes: lp }); }catch(e){ return "prepa"; }
+  let ok = false;
+  for(let i = 0; i < 5 && !ok; i++){
+    await attendre(i === 0 ? 600 : 900);
+    try{ await cmdLire(); const n = cmdItems.find(x => x.id === it.id); ok = !!(n && n.prepa && n.prepa.maj === maj); }catch(e){ /* nouvelle tentative */ }
+  }
+  if(!ok) return "prepa";
+  if(!await cmdHonorer(it.id, true)) return "livree";
+  if(payee && !it.encaissee && !await cmdEncaisser(it.id, true)) return "encaissee";
+  return "";
+}
+
 function renderCommandeSaisie(){
   stopGps();
   const needsSetup = SCRIPT_URL.indexOf("COLLE_ICI") === 0;
@@ -3283,6 +3349,34 @@ function renderCommandeSaisie(){
       base: type === "Pro" ? "HT" : "TTC", qteCalc: false, prixCalc: lc.every(l => l.calc), date: date, lignes: lignesP
     };
     saveBtn.disabled = true;
+    let surCommande = null;
+    if(imm){
+      // une commande attend peut-être déjà à ce nom : on relit la liste (saisies de Paul, René…) et on propose de la mettre à jour
+      const paye = $("cm_paye").checked;
+      statusEl.textContent = "Recherche d'une commande à ce nom…"; statusEl.className = "status pending";
+      try{ await cmdLire(); }catch(e){ /* hors ligne : on se contente de la liste déjà chargée */ }
+      if(!$("cmdForm")) return;
+      const attente = cmdEnCoursPour(client);
+      if(attente.length){
+        const choix = await cmdChoisirCommande(attente, client + " · " + cmdResume({ lignes: lignesP }), payload);
+        if(!choix){ saveBtn.disabled = false; statusEl.textContent = "Rien n'a été enregistré."; statusEl.className = "status"; return; }
+        if(choix !== "nouvelle") surCommande = choix;
+      }
+      if(surCommande){
+        statusEl.textContent = "Mise à jour de la commande…";
+        const pb = await cmdVendreSurCommande(surCommande, lignesP, type, paye);
+        if(!$("cmdForm")) return;
+        cmdRendreListe(); saveBtn.disabled = false;
+        if(pb){
+          statusEl.textContent = pb === "prepa" ? "Mise à jour non confirmée par le Sheet : la commande n'a pas été cochée « Livrée ». Vérifie-la dans la liste avant de réessayer."
+            : pb === "livree" ? "Poids et prix mis à jour, mais « Livrée » n'est pas confirmée — coche-la dans la liste."
+            : "Commande mise à jour et livrée, mais l'encaissement n'est pas confirmé — coche « Encaissée » dans la liste.";
+          statusEl.className = "status err"; return;
+        }
+        payload.id = surCommande.id;
+      }
+    }
+    if(!surCommande){
     statusEl.textContent = "Enregistrement…"; statusEl.className = "status pending";
     try{ await cmdPoster(payload); }
     catch(e){ statusEl.textContent = "✗ Échec de l'envoi — vérifie ta connexion et réessaie."; statusEl.className = "status err"; saveBtn.disabled = false; return; }
@@ -3292,18 +3386,21 @@ function renderCommandeSaisie(){
       try{ await cmdLire(); cmdRendreListe(); conf = cmdItems.some(x => x.id === payload.id); }catch(e){ /* nouvelle tentative */ }
     }
     if(!conf){ saveBtn.disabled = false; statusEl.textContent = "Envoyée, mais non confirmée par le Sheet — vérifie la liste ci-dessous avant de la ressaisir."; statusEl.className = "status err"; return; }
+    }
     if(imm){
       // vente du jour : détail enregistré comme préparation, puis livrée (= vente dans l'onglet Vente) et encaissée si payée
+      let ok = true;
+      if(!surCommande){
       statusEl.textContent = "Validation de la vente…";
       const maj = Date.now().toString(36);
-      let ok = true;
       try{ await cmdPoster({ mode: "commandePrepa", id: payload.id, numero: "", date: date, notes: "", base: payload.base, maj: maj, lignes: lignesP }); }catch(e){ ok = false; }
       ok = ok && await cmdHonorer(payload.id, true);
       if(ok && $("cm_paye").checked) ok = await cmdEncaisser(payload.id, true);
+      }
       cmdRendreListe();
       saveBtn.disabled = false;
       if(!ok){ statusEl.textContent = "Vente enregistrée, mais la validation n'est pas confirmée — vérifie-la dans la liste (À livrer / À encaisser)."; statusEl.className = "status err"; return; }
-      statusEl.innerHTML = `✓ Vente enregistrée : ${escapeHtml(client)} · ${fmtN(qte)} g · ${fmtEur(prix)} ${payload.base}${$("cm_paye").checked ? " · encaissée" : " · à encaisser"} <button type="button" class="cmd-bl" id="cm_bl_ok">📦 Bon de livraison</button> <button type="button" class="cmd-bl" id="cm_fact_ok">🧾 Facture</button>`;
+      statusEl.innerHTML = `✓ ${surCommande ? "Commande mise à jour et livrée" : "Vente enregistrée"} : ${escapeHtml(surCommande ? surCommande.client : client)} · ${fmtN(qte)} g · ${fmtEur(prix)} ${payload.base}${$("cm_paye").checked || (surCommande && surCommande.encaissee) ? " · encaissée" : " · à encaisser"} <button type="button" class="cmd-bl" id="cm_bl_ok">📦 Bon de livraison</button> <button type="button" class="cmd-bl" id="cm_fact_ok">🧾 Facture</button>`;
       statusEl.className = "status ok";
       $("cm_bl_ok").onclick = () => renderBonLivraison(payload.id, renderCommandeSaisie);
       $("cm_fact_ok").onclick = () => renderFacture(payload.id);
